@@ -9,6 +9,13 @@ global function LoadoutsMP_HasOverrideAllowChangeLoadout
 global function AddCallback_OnTryGetTitanLoadout
 global function GetTitanLoadoutForPlayer
 
+global struct sTryGetTitanLoadoutCallbackReturn
+{
+	bool wasChanged = false
+	bool runMoreCallbacks = true
+	TitanLoadoutDef& loadout
+}
+
 const array<int> LOADOUT_GRACE_CANCEL_BUTTONS =
 [
 	IN_ATTACK,
