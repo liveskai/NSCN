@@ -13,6 +13,8 @@ global function Spectator_ClearCustomSpectatorFunc
 
 // helper funcs
 global function HACKCleanupStaticObserverStuff
+global function Spectator_IsPlayerSpectating
+global function Spectator_StopPlayerSpectating
 
 global typedef SpectatorFunc void functionref( entity player )
 
@@ -22,6 +24,7 @@ struct {
 	SpectatorFunc nextSpectatorFunc = null
 	
 	int newestFuncIndex = 0 // used to track which players have finished the most recent spectator func
+	table<entity, bool> playerIsSpectating
 } file
 
 void function Spectator_Init()
@@ -32,9 +35,12 @@ void function Spectator_Init()
 
 	RegisterSignal( "ObserverTargetChanged" )
 	RegisterSignal( "SpectatorFuncChanged" )
+	RegisterSignal( "StopSpectatorMode" )
 	AddClientCommandCallback( "spec_next", ClientCommandCallback_spec_next )
 	AddClientCommandCallback( "spec_prev", ClientCommandCallback_spec_prev )
 	AddClientCommandCallback( "spec_mode", ClientCommandCallback_spec_mode )
+	AddCallback_OnClientConnected( InitPlayerSpectators )
+	AddCallback_OnClientDisconnected( CleanupPlayerSpectators )
 }
 
 void function SetStaticSpecCams()
@@ -92,16 +98,23 @@ void function RespawnPrivateMatchSpectator( entity player )
 
 void function PlayerBecomesSpectator( entity player )
 {
+	file.playerIsSpectating[ player ] <- true
 	player.StopPhysics()
 
 	player.EndSignal( "OnRespawned" )
 	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "PlayerRespawnStarted" )
+	player.EndSignal( "StopSpectatorMode" )
 	
 	OnThreadEnd( function() : ( player ) 
 	{
 		if ( IsValid( player ) )
+		{
 			player.StopObserverMode()
+			if ( player.IsWatchingSpecReplay() )
+				player.SetSpecReplayDelay( 0.0 )
+			file.playerIsSpectating[ player ] <- false
+		}
 	})
 	
 	// keeps track of the most recent func this player has completed
@@ -135,13 +148,23 @@ void function SpectatorFunc_Default( entity player )
 		
 	while ( true )
 	{
-		array<entity> targets
-		targets.extend( file.staticSpecCams )
+		array<entity> rawTargets
+		rawTargets.extend( file.staticSpecCams )
 			
 		if ( IsFFAGame() )
-			targets.extend( GetPlayerArray_Alive() )
+			rawTargets.extend( GetPlayerArray_Alive() )
 		else
-			targets.extend( GetPlayerArrayOfTeam_Alive( player.GetTeam() ) )
+			rawTargets.extend( GetPlayerArrayOfTeam_Alive( player.GetTeam() ) )
+
+		array<entity> targets
+		foreach ( entity candidate in rawTargets )
+		{
+			if ( !IsValid( candidate ) )
+				continue
+			if ( candidate.IsPlayer() && ( !IsAlive( candidate ) || candidate == player ) )
+				continue
+			targets.append( candidate )
+		}
 		
 		if ( targets.len() > 0 )
 		{
@@ -178,15 +201,61 @@ void function SpectatorFunc_Default( entity player )
 			}
 			else
 			{
-				player.SetObserverModeStaticPosition( target.GetOrigin() )
-				player.SetObserverModeStaticAngles( target.GetAngles() )
-				player.StartObserverMode( OBS_MODE_STATIC )
+				Spectator_PlayerSpecStaticTarget( player, target )
 			}
+		}
+		else
+		{
+			player.StopObserverMode()
+			if ( player.IsWatchingSpecReplay() )
+				player.SetSpecReplayDelay( 0.0 )
+
+			entity intermissionCam = GetEnt( "info_intermission" )
+			if ( IsValid( intermissionCam ) )
+				Spectator_PlayerSpecStaticTarget( player, intermissionCam )
 		}
 		
 		player.StopPhysics()
 		result = player.WaitSignal( "ObserverTargetChanged" )
 	}
+}
+
+void function Spectator_PlayerSpecStaticTarget( entity player, entity target )
+{
+	player.SetObserverTarget( null ) // clean up callsign display
+	player.SetObserverModeStaticPosition( target.GetOrigin() )
+	player.SetObserverModeStaticAngles( target.GetAngles() )
+	player.StartObserverMode( OBS_MODE_STATIC )
+}
+
+void function InitPlayerSpectators( entity player )
+{
+	file.playerIsSpectating[ player ] <- false
+}
+
+void function CleanupPlayerSpectators( entity player )
+{
+	if ( player in file.playerIsSpectating )
+		delete file.playerIsSpectating[ player ]
+}
+
+bool function Spectator_IsPlayerSpectating( entity player )
+{
+	if ( !( player in file.playerIsSpectating ) )
+		return false
+	return file.playerIsSpectating[ player ]
+}
+
+void function Spectator_StopPlayerSpectating( entity player )
+{
+	if ( !IsValid( player ) )
+		return
+
+	if ( player.IsWatchingSpecReplay() )
+		player.SetSpecReplayDelay( 0.0 )
+
+	if ( Spectator_IsPlayerSpectating( player ) )
+		player.Signal( "StopSpectatorMode" )
 }
 
 bool function ClientCommandCallback_spec_next( entity player, array<string> args )

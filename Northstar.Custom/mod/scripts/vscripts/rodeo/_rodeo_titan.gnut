@@ -2354,6 +2354,7 @@ void function SetPlayerBatteryCount( entity player, int count )
 {
 	Assert( count <= file.maxPilotBatteryCount )
 	Assert( count >= 0 )
+	count = maxint( 0, count )
 	player.SetPlayerNetInt( "batteryCount", count )
 }
 

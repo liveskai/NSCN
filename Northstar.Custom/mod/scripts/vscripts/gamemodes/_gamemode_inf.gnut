@@ -20,6 +20,7 @@ void function GamemodeInfection_Init()
 	AddCallback_OnClientConnected( InfectionInitPlayer )
 	AddCallback_OnPlayerKilled( InfectionOnPlayerKilled )
 	AddCallback_OnPlayerRespawned( RespawnInfected )
+	AddCallback_OnPlayerGetsNewPilotLoadout( InfectionPlayerLoadout )
 	AddCallback_GameStateEnter( eGameState.Playing, SelectFirstInfected )
 
 	SetTimeoutWinnerDecisionFunc( TimeoutCheckSurvivors )
@@ -58,6 +59,7 @@ void function SelectFirstInfectedDelayed()
 
 	InfectPlayer( infected )
 	RespawnInfected( infected )
+	InfectedLoadout( infected )
 }
 
 void function InfectionOnPlayerKilled( entity victim, entity attacker, var damageInfo )
@@ -70,7 +72,6 @@ void function InfectionOnPlayerKilled( entity victim, entity attacker, var damag
 
 	if ( attacker.IsPlayer() ) {
 		attacker.SetPlayerGameStat( PGS_ASSAULT_SCORE, attacker.GetPlayerGameStat( PGS_ASSAULT_SCORE ) + 1 )
-		SetRoundWinningKillReplayAttacker(attacker)
 	}
 }
 
@@ -111,6 +112,22 @@ void function RespawnInfected( entity player )
 		file.playersToNotifyOfInfection.remove( file.playersToNotifyOfInfection.find( player ) )
 	}
 
+	// stats for infected
+	StimPlayer( player, 9999.9 ) // can't do endless since we don't get the visual effect in endless
+
+	thread PlayInfectedSounds( player )
+}
+
+void function InfectionPlayerLoadout( entity player, PilotLoadoutDef p )
+{
+	InfectedLoadout( player )
+}
+
+void function InfectedLoadout( entity player )
+{
+	if ( player.GetTeam() != INFECTION_TEAM_INFECTED )
+		return
+
 	// set camo to pond scum
 	player.SetSkin( 1 )
 	player.SetCamo( 110 )
@@ -118,9 +135,6 @@ void function RespawnInfected( entity player )
 	// if human, remove helmet bodygroup, human models have some weird bloody white thing underneath their helmet that works well for this, imo
 	if ( !player.IsMechanical() )
 		player.SetBodygroup( player.FindBodyGroup( "head" ), 1 )
-
-	// stats for infected
-	StimPlayer( player, 9999.9 ) // can't do endless since we don't get the visual effect in endless
 
 	// scale health with num of infected, with 50 as base health
 	player.SetMaxHealth( ( GetPlayerArrayOfTeam( INFECTION_TEAM_SURVIVOR ).len() + 1 ) * 10 )
@@ -139,7 +153,6 @@ void function RespawnInfected( entity player )
 	player.GiveOffhandWeapon( "melee_pilot_emptyhanded", OFFHAND_MELEE )
 
 	thread GiveAirAccel(player)
-	thread PlayInfectedSounds( player )
 }
 
 void function GiveAirAccel(entity player)

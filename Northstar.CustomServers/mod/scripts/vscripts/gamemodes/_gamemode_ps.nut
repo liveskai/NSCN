@@ -18,6 +18,7 @@ void function GamemodePs_Init()
 
 	AddCallback_OnPlayerKilled( GiveScoreForPlayerKill )
 	ScoreEvent_SetupEarnMeterValuesForMixedModes()
+	SetUpPilotSkirmishScoreEvent()
 	SetTimeoutWinnerDecisionFunc( CheckScoreForDraw )
 	SetupGenericFFAChallenge()
 
@@ -31,9 +32,15 @@ void function GamemodePs_Init()
 	file.imcPreviousSpawnZones = [ null, null, null ]
 }
 
+void function SetUpPilotSkirmishScoreEvent()
+{
+	// override settings
+	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.05, 0.15 )
+}
+
 void function GiveScoreForPlayerKill( entity victim, entity attacker, var damageInfo )
 {
-	if ( victim != attacker && victim.IsPlayer() && attacker.IsPlayer() || GetGameState() != eGameState.Playing )
+	if ( victim != attacker && victim.IsPlayer() && IsValid( attacker ) && attacker.IsPlayer() && GetGameState() == eGameState.Playing )
 		AddTeamScore( attacker.GetTeam(), 1 )
 }
 

@@ -67,6 +67,7 @@ struct {
 	entity currentEvacNode
 	entity evacDropship
 	entity evacIcon
+	bool epilogueCompletionFuncRunning = false
 } file
 
 struct EvacShipSetting
@@ -110,6 +111,7 @@ void function EvacEpilogueSetup()
 
 void function EvacEpilogue()
 {
+	file.epilogueCompletionFuncRunning = false
 	int winner = GetWinningTeam()
 
 	// make sure we don't run evac if it won't be supported for current map/gamestate
@@ -189,6 +191,10 @@ bool function EvacEpilogueShouldLeaveEarly( entity dropship )
 
 void function EvacEpilogueCompleted( entity dropship )
 {
+	if ( file.epilogueCompletionFuncRunning )
+		return
+
+	file.epilogueCompletionFuncRunning = true
 	wait 5.0
 	
 	foreach ( entity player in GetPlayerArray() )
@@ -256,16 +262,20 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 	wait arrivalTime - 4.33333
 	
 	entity dropship = CreateDropship( evacTeam, evacNode.GetOrigin(), evacNode.GetAngles() )
+	SetSpawnOption_AISettings( dropship, "npc_dropship_hero" )
 
 	thread DropShipTempHide( dropship ) // prevent showing model and health bar on spawn
-	dropship.SetModel( evacShip.shipModel )
 	dropship.SetValueForModelKey( evacShip.shipModel )
 
 	dropship.SetMaxHealth( EVAC_SHIP_HEALTH )
 	dropship.SetHealth( EVAC_SHIP_HEALTH )
+	dropship.SetShieldHealthMax( EVAC_SHIP_SHIELDS )
 	dropship.SetShieldHealth( EVAC_SHIP_SHIELDS )
 	SetTargetName( dropship, "#NPC_EVAC_DROPSHIP" )
 	DispatchSpawn( dropship )
+
+	// required to make player shoot through ship
+	dropship.SetModel( evacShip.shipModel )
 
 	// reduce nuclear core's damage
 	AddEntityCallback_OnDamaged( dropship, EvacDropshipDamaged )
@@ -276,6 +286,7 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 	file.evacDropship = dropship
 	
 	dropship.EndSignal( "OnDestroy" )
+	dropship.EndSignal( "OnDeath" )
 	OnThreadEnd( function() : ( evacTeam, completionCallback, dropship ) 
 	{
 		Spectator_ClearCustomSpectatorFunc()
@@ -284,7 +295,7 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 			dropship.s.evacTrigger.Destroy()
 		
 		// this should be for both teams
-		if( !IsValid( dropship ) )
+		if( !IsAlive( dropship ) )
 		{
 			SetTeamActiveObjective( evacTeam, "EG_DropshipExtractDropshipDestroyed" )
 			SetTeamActiveObjective( GetOtherTeam( evacTeam ), "EG_DropshipExtractDropshipDestroyed" )
@@ -293,16 +304,20 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 				SetPlayerChallengeEvacState( player, 0 )
 		}
 		
-		foreach ( entity player in dropship.s.evacSlots )
+		if ( IsValid( dropship ) && "evacSlots" in dropship.s )
 		{
-			if ( !IsValid( player ) )
-				continue
-			
-			player.ClearInvulnerable()
+			foreach ( entity player in dropship.s.evacSlots )
+			{
+				if ( !IsValid( player ) )
+					continue
+				
+				player.ClearInvulnerable()
+			}
 		}
 		
 		// this is called whether dropship is destroyed or evac finishes, callback can handle this itself
-		thread completionCallback( dropship )
+		if ( !file.epilogueCompletionFuncRunning )
+			thread completionCallback( dropship )
 	})
 	
 	// flyin
@@ -337,11 +352,11 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 
 	// setup evac trigger
 	entity trigger = CreateEntity( "trigger_cylinder" )
-	trigger.SetRadius( 150 )
+	trigger.SetRadius( 200 )
 	trigger.SetAboveHeight( 100 )
-	trigger.SetBelowHeight( 100 )
+	trigger.SetBelowHeight( 150 )
 	trigger.SetOrigin( dropship.GetOrigin() )
-	trigger.SetParent( dropship, "ORIGIN" )
+	trigger.SetParent( dropship, "RESCUE" )
 	DispatchSpawn( trigger )
 	// have to do this inline since we capture the completionCallback
 	trigger.SetEnterCallback( void function( entity trigger, entity player ) : ( canBoardCallback, dropship ) 
@@ -367,17 +382,23 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 	StopSoundOnEntity( dropship, evacShip.hoverSound )
 	EmitSoundOnEntity( dropship, evacShip.flyoutSound )
 	
-	// holster all weapons
+	// holster all weapons and disable HUD for boarded players
 	foreach ( entity player in dropship.s.evacSlots )
+	{
 		if ( IsValid( player ) )
-			player.HolsterWeapon()
+		{
+			Remote_CallFunction_NonReplay( player, "ServerCallback_DisableHudForEvac" )
+			HolsterAndDisableWeapons( player )
+		}
+	}
 	
 	// fly away
 	dropship.Signal( "EvacShipLeaves" )
+	svGlobal.levelEnt.Signal( "EvacShipLeaves" )
 	thread PlayAnim( dropship, "cd_dropship_rescue_side_end", evacNode )
 	
 	SetTeamActiveObjective( evacTeam, "EG_DropshipExtractDropshipFlyingAway" )
-	SetTeamActiveObjective( GetOtherTeam( evacTeam ), "EG_StopExtractDropshipFlyingAway" )
+	SetTeamActiveObjective( GetOtherTeam( evacTeam ), "EG_DropshipExtractDropshipFlyingAway" )
 	
 	// todo: play the warpout effect somewhere here
 	
@@ -426,9 +447,10 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 		// let evacing team able to see the ship again
 		dropship.kv.VisibilityFlags = ENTITY_VISIBLE_TO_FRIENDLY
 		
+		HideName( player )
+
 		// skybox
 		player.SetSkyCamera( GetEnt( SKYBOXSPACE ) )
-		Remote_CallFunction_NonReplay( player, "ServerCallback_DisableHudForEvac" )
 		Remote_CallFunction_NonReplay( player, "ServerCallback_SetClassicSkyScale", dropship.GetEncodedEHandle(), 0.7 )
 		Remote_CallFunction_NonReplay( player, "ServerCallback_SetMapSettings", 4.0, false, 0.4, 0.125 )
 		SetPlayerChallengeEvacState( player, 1 )
@@ -439,25 +461,23 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 	}
 
 	// award player score to evacing team
-	int evacCount = 0
 	array<entity> evacingPlayers = GetPlayerArrayOfTeam( dropship.GetTeam() ) // all players that are supposed to evac in the dropship
+	array<entity> boardedPlayers
 
-	// count how many players are in the dropship
+	// collect players that actually boarded the dropship
 	foreach ( entity player in evacingPlayers )
 	{
 		if ( !PlayerInDropship( player, dropship ) )
 			continue
 		
-		evacCount++
+		boardedPlayers.append( player )
 	}
 
+	int evacCount = boardedPlayers.len()
 	bool allEvac = evacCount == evacingPlayers.len()
 
-	foreach(entity player in evacingPlayers)
+	foreach( entity player in boardedPlayers )
 	{
-		if ( !PlayerInDropship( player, dropship ) )
-			continue
-
 		AddPlayerScore( player, "HotZoneExtract" )
 		UpdatePlayerStat( player, "misc_stats", "evacsSurvived" )
 
@@ -468,8 +488,7 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 	// sole survivor (but not the only one on the team)
 	if ( evacCount == 1 && !allEvac )
 	{
-		// we can assume there is one player in the array because otherwise evacCount wouldn't be 1
-		AddPlayerScore( evacingPlayers[0], "SoleSurvivor" )
+		AddPlayerScore( boardedPlayers[0], "SoleSurvivor" )
 	}
 }
 
@@ -555,32 +574,42 @@ void function EvacDropshipKilled( entity dropship, var damageInfo )
 // if there's no player left in evacing team, we end this match
 void function CheckIfAnyPlayerLeft( int evacTeam )
 {
+	svGlobal.levelEnt.EndSignal( "EvacShipLeaves" )
 	wait GAME_EPILOGUE_PLAYER_RESPAWN_LEEWAY
-	float startTime = Time()
 
 	OnThreadEnd(
 		function() : ( evacTeam )
 		{
-			SetTeamActiveObjective( evacTeam, "EG_DropshipExtractEvacPlayersKilled" )
-			SetTeamActiveObjective( GetOtherTeam( evacTeam ), "EG_StopExtractEvacPlayersKilled" )
-			thread EvacEpilogueCompleted( null )
-
-			// score for killing the entire evacing team
-			foreach ( entity player in GetPlayerArray() )
+			if ( GetGameState() == eGameState.Epilogue && GetPlayerArrayOfTeam_Alive( evacTeam ).len() == 0 )
 			{
-				if ( player.GetTeam() == evacTeam )
-					continue
+				SetTeamActiveObjective( evacTeam, "EG_DropshipExtractEvacPlayersKilled" )
+				SetTeamActiveObjective( GetOtherTeam( evacTeam ), "EG_StopExtractEvacPlayersKilled" )
+				if ( !file.epilogueCompletionFuncRunning )
+					thread EvacEpilogueCompleted( null )
 
-				AddPlayerScore( player, "TeamBonusKilledAll")
+				// score for killing the entire evacing team
+				foreach ( entity player in GetPlayerArray() )
+				{
+					if ( player.GetTeam() == evacTeam )
+						continue
+
+					AddPlayerScore( player, "TeamBonusKilledAll")
+				}
 			}
 		}
 	)
-	while( true )
+	while( GetGameState() == eGameState.Epilogue )
 	{
-		if( GetPlayerArrayOfTeam_Alive( evacTeam ).len() == 0 )
-			break
-		if( GetGameState() == eGameState.Postmatch )
+		int teamAlivePlayerCount = 0
+		foreach ( entity player in GetPlayerArrayOfTeam( evacTeam ) )
+		{
+			if ( IsAlive( player ) || player.s.inPostDeath || IsRespawnAvailable( player ) )
+				teamAlivePlayerCount++
+		}
+
+		if ( teamAlivePlayerCount == 0 )
 			return
+
 		WaitFrame()
 	}	
 }

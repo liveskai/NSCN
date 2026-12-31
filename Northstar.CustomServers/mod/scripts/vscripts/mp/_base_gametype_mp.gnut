@@ -13,6 +13,7 @@ global function TryGameModeAnnouncement
 global function SetKillcamsEnabled
 global function KillcamsEnabled
 global function SetPlayerDeathsHidden
+global function IsPlayerDeathsHidden
 global function TrackTitanDamageInPlayerGameStat
 
 global function ShouldEntTakeDamage_SPMP
@@ -39,11 +40,14 @@ void function BaseGametype_Init_MPSP()
 	
 	AddPostDamageCallback( "player", AddToTitanDamageStat )
 	AddPostDamageCallback( "npc_titan", AddToTitanDamageStat )
+	AddCallback_OnClientConnected( RegisterTitanShieldDamageStat )
+	AddSpawnCallback( "npc_titan", RegisterTitanShieldDamageStat )
 	
 	AddCallback_OnNPCKilled( CheckForAutoTitanDeath )
 	AddCallback_OnPlayerKilled( CheckForAutoTitanDeath )
 	RegisterSignal( "PlayerRespawnStarted" )
 	RegisterSignal( "KillCamOver" )
+	RegisterSignal( "StopSpectatorMode" )
 
 	FlagInit( "WeaponDropsAllowed", true )
 }
@@ -326,10 +330,15 @@ void function CodeCallback_OnPlayerRespawned( entity player )
 	player.s.inGracePeriod = true
 	player.s.loadoutDirty = false
 	ClearRecentDamageHistory( player )
+
+	player.e.forceGibDeath = false
+	player.e.forceRagdollDeath = false
 	
 	player.Signal( "OnRespawned" ) // kill any postdeaththreads that could be running
 	
 	Loadouts_TryGivePilotLoadout( player )
+	player.Show()
+	player.kv.VisibilityFlags = ENTITY_VISIBLE_TO_EVERYONE
 	//player.SetPredictionEnabled( true ) doesn't seem needed, as native code seems to set this
 	
 	foreach ( entity weapon in player.GetMainWeapons() )
@@ -344,6 +353,13 @@ void function CodeCallback_OnPlayerRespawned( entity player )
 
 void function CodeCallback_OnPlayerKilled( entity player, var damageInfo )
 {
+	if ( player.IsTitan() && !GetDoomedState( player ) )
+	{
+		// Added via AddCallback_OnTitanDoomed
+		foreach ( callbackFunc in svGlobal.onTitanDoomedCallbacks )
+			callbackFunc( player, damageInfo )
+	}
+
 	PlayerOrNPCKilled( player, damageInfo )
 	HandleDeathPackage( player, damageInfo )
 	thread PostDeathThread_MP( player, damageInfo )
@@ -399,25 +415,32 @@ void function PostDeathThread_MP( entity player, var damageInfo ) // based on ga
 		eHandle = inflictor.GetEncodedEHandle()
 	int methodOfDeath = DamageInfo_GetDamageSourceIdentifier( damageInfo )
 
-	table<int, bool> alreadyAssisted
 	if ( IsValid( attacker ) )
 	{
-		foreach( DamageHistoryStruct attackerInfo in player.e.recentDamageHistory )
+		if ( !player.IsTitan() )
 		{
-			if ( !IsValid( attackerInfo.attacker ) || !attackerInfo.attacker.IsPlayer() || attackerInfo.attacker == player )
-				continue
-
-			bool exists = attackerInfo.attacker.GetEncodedEHandle() in alreadyAssisted ? true : false
-			if( attackerInfo.attacker != attacker && !exists )
+			table<int, bool> alreadyAssisted
+			foreach ( DamageHistoryStruct attackerInfo in player.e.recentDamageHistory )
 			{
-				alreadyAssisted[attackerInfo.attacker.GetEncodedEHandle()] <- true
-				Remote_CallFunction_NonReplay( attackerInfo.attacker, "ServerCallback_SetAssistInformation", attackerInfo.damageSourceId, attacker.GetEncodedEHandle(), player.GetEncodedEHandle(), attackerInfo.time ) 
-				AddPlayerScore( attackerInfo.attacker, "PilotAssist" )
-				attackerInfo.attacker.AddToPlayerGameStat( PGS_ASSISTS, 1 )
+				if ( !IsValid( attackerInfo.attacker ) || !attackerInfo.attacker.IsPlayer() || attackerInfo.attacker == player )
+					continue
+
+				if ( attackerInfo.attacker == player.GetOwner() || attackerInfo.attacker == player.GetBossPlayer() )
+					continue
+
+				int assistEHandle = attackerInfo.attacker.GetEncodedEHandle()
+				bool exists = assistEHandle in alreadyAssisted
+				if ( attackerInfo.attacker != attacker && !exists )
+				{
+					alreadyAssisted[ assistEHandle ] <- true
+					Remote_CallFunction_NonReplay( attackerInfo.attacker, "ServerCallback_SetAssistInformation", attackerInfo.damageSourceId, attacker.GetEncodedEHandle(), player.GetEncodedEHandle(), attackerInfo.time )
+					AddPlayerScore( attackerInfo.attacker, "PilotAssist", player )
+					attackerInfo.attacker.AddToPlayerGameStat( PGS_ASSISTS, 1 )
+				}
 			}
 		}
 
-		if( attacker.IsPlayer() )	
+		if ( attacker.IsPlayer() )
 			Highlight_SetDeathRecapHighlight( attacker, "killer_outline" )
 	}
 
@@ -439,7 +462,7 @@ void function PostDeathThread_MP( entity player, var damageInfo ) // based on ga
 		thread TrackDestroyTimeForReplay( attacker, replayTracker )
 	
 	player.StartObserverMode( OBS_MODE_DEATHCAM )
-	if ( ShouldSetObserverTarget( attacker ) )
+	if ( ShouldSetObserverTarget( attacker ) && IsValid( attacker ) && ( attacker.IsPlayer() || attacker.IsNPC() ) )
 		player.SetObserverTarget( attacker )
 	else
 		player.SetObserverTarget( null )
@@ -458,7 +481,9 @@ void function PostDeathThread_MP( entity player, var damageInfo ) // based on ga
 	{
 		player.SetObserverModeStaticPosition( file.intermissionCamera.GetOrigin() )
 		player.SetObserverModeStaticAngles( file.intermissionCamera.GetAngles() )
-		player.StartObserverMode( OBS_MODE_STATIC_LOCKED )
+		player.ClearParent()
+		if ( !IsValid( player.GetParent() ) )
+			player.StartObserverMode( OBS_MODE_STATIC_LOCKED )
 		player.SetObserverTarget( null )
 	}
 
@@ -469,8 +494,6 @@ void function PostDeathThread_MP( entity player, var damageInfo ) // based on ga
 	{	
 		player.watchingKillreplayEndTime = Time() + replayLength		
 		float beforeTime = GetKillReplayBeforeTime( player, methodOfDeath )
-		
-		replayTracker.validTime <- null 
 		
 		float respawnTime = Time() - 2 // seems to get the killreplay to end around the actual kill
 		if ( "respawnTime" in attacker.s )
@@ -565,11 +588,23 @@ void function DecideRespawnPlayer( entity player )
 	// this isn't even used atm, could likely be removed if some vanilla code didn't rely on it
 }
 
+void function StopSpectatingBeforeRespawn( entity player )
+{
+	if ( !IsValid( player ) )
+		return
+
+	if ( player.IsWatchingSpecReplay() )
+		player.SetSpecReplayDelay( 0.0 )
+
+	player.Signal( "StopSpectatorMode" )
+}
+
 void function RespawnAsPilot( entity player )
 {
 	// respawn crash exploit hotfix
 	if(IsAlive( player )) return
 
+	StopSpectatingBeforeRespawn( player )
 	player.RespawnPlayer( FindSpawnPoint( player, false, ( ShouldStartSpawn( player ) || Flag( "ForceStartSpawn" ) ) && !IsFFAGame() ) )
 }
 
@@ -578,6 +613,7 @@ void function RespawnAsTitan( entity player, bool manualPosition = false )
 	// respawn crash exploit hotfix
 	if(IsAlive( player )) return
 
+	StopSpectatingBeforeRespawn( player )
 	player.Signal( "PlayerRespawnStarted" )
 
 	player.isSpawning = true
@@ -595,17 +631,26 @@ void function RespawnAsTitan( entity player, bool manualPosition = false )
 	entity titan = CreateAutoTitanForPlayer_FromTitanLoadout( player, titanLoadout, spawnpoint.GetOrigin(), spawnpoint.GetAngles() )
 	DispatchSpawn( titan )
 	player.SetPetTitan( null ) // prevent embark prompt from showing up
+	titan.SetInvulnerable()
+	titan.SetNoTarget( true )
+	titan.SetNoTargetSmartAmmo( true )
+
+	ClearTitanAvailable( player ) // clear titan availability once spawned so failed embark cannot softlock earn meter
+	PlayerEarnMeter_Reset( player )
 	
 	AddCinematicFlag( player, CE_FLAG_CLASSIC_MP_SPAWNING ) // hide hud
 	
 	// do titanfall scoreevent
 	if ( !level.firstTitanfall )
 	{
-		AddPlayerScore( player, "FirstTitanfall", player )
+		if ( Riff_SpawnAsTitan() == 0 )
+		{
+			AddPlayerScore( player, "FirstTitanfall", player )
 
-		#if HAS_STATS
-		UpdatePlayerStat( player, "misc_stats", "titanFallsFirst" )
-		#endif
+			#if HAS_STATS
+			UpdatePlayerStat( player, "misc_stats", "titanFallsFirst" )
+			#endif
+		}
 
 		level.firstTitanfall = true
 	}
@@ -637,10 +682,18 @@ void function RespawnAsTitan( entity player, bool manualPosition = false )
 		{
 			RemoveCinematicFlag( player, CE_FLAG_CLASSIC_MP_SPAWNING ) // show hud
 			player.isSpawning = false
+			player.ClearInvulnerable()
+			player.SetNoTarget( false )
+			player.SetNoTargetSmartAmmo( false )
 		}
 	
 		if ( IsValid( titan ) )
+		{
+			titan.ClearInvulnerable()
+			titan.SetNoTarget( false )
+			titan.SetNoTargetSmartAmmo( false )
 			titan.Destroy() // pilotbecomestitan leaves an npc titan that we need to delete
+		}
 		else if ( IsValid( player ) )
 			RespawnAsPilot( player ) // this is 100% an edgecase, just avoid softlocking if we ever hit it in playable gamestates
 		
@@ -656,7 +709,6 @@ void function RespawnAsTitan( entity player, bool manualPosition = false )
 		
 	player.RespawnPlayer( null ) // spawn player as pilot so they get their pilot loadout on embark
 	player.SetOrigin( titan.GetOrigin() )
-	ClearTitanAvailable( player ) // titanfall succeed, clear titan availability
 	
 	// don't make player titan when entity batteryContainer is not valid.
 	// This will prevent a servercrash that sometimes occur when evac is disabled and somebody is calling a titan in the defeat screen.
@@ -690,6 +742,11 @@ void function SetPlayerDeathsHidden( bool hidden )
 	file.playerDeathsHidden = hidden
 }
 
+bool function IsPlayerDeathsHidden()
+{
+	return file.playerDeathsHidden
+}
+
 void function TrackTitanDamageInPlayerGameStat( int playerGameStat )
 {
 	file.titanDamageGameStat = playerGameStat
@@ -701,31 +758,52 @@ void function AddToTitanDamageStat( entity victim, var damageInfo )
 		return
 
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
-	float amount = DamageInfo_GetDamage( damageInfo )
-
-	if ( IsValid( attacker ) && attacker.IsPlayer() && attacker != victim )
-		attacker.AddToPlayerGameStat( file.titanDamageGameStat, amount ) // titan damage on 
-}
-
-void function CheckForAutoTitanDeath( entity victim, entity attacker, var damageInfo )
-{
-	if( !IsValid(victim) || !victim.IsTitan() )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() || attacker == victim )
 		return
 
-	int attackerEHandle = IsValid( attacker ) ? attacker.GetEncodedEHandle() : -1
+	if ( attacker.IsTitan() && attacker.ContextAction_IsActive() )
+		return
 
-	if( !victim.IsPlayer() )
+	int damageAmount = int( DamageInfo_GetDamage( damageInfo ) )
+	int healthLeft = victim.GetHealth()
+	entity titanSoul = victim.GetTitanSoul()
+	float doomedTime = 0.0
+	float currentTime = Time()
+	if ( IsValid( titanSoul ) )
+		doomedTime = titanSoul.soul.doomedStartTime
+
+	if ( GetDoomedState( victim ) )
 	{
-		if (GetPetTitanOwner(victim) && GetPetTitanOwner(victim) != attacker)
-			foreach(player in GetPlayerArray())
-				Remote_CallFunction_NonReplay( player, "ServerCallback_OnTitanKilled", attackerEHandle, victim.GetEncodedEHandle(), DamageInfo_GetCustomDamageType( damageInfo ), DamageInfo_GetDamageSourceIdentifier( damageInfo ) )
+		if ( doomedTime == currentTime )
+			damageAmount += 1
+		else if ( healthLeft <= damageAmount )
+			damageAmount = healthLeft
 	}
-	else
-	{
-		if (victim != attacker)
-			foreach(player in GetPlayerArray())
-				Remote_CallFunction_NonReplay( player, "ServerCallback_OnTitanKilled", attackerEHandle, victim.GetEncodedEHandle(), DamageInfo_GetCustomDamageType( damageInfo ), DamageInfo_GetDamageSourceIdentifier( damageInfo ) )
-	}
+
+	if ( damageAmount > 0 )
+		attacker.AddToPlayerGameStat( file.titanDamageGameStat, damageAmount )
+}
+
+void function RegisterTitanShieldDamageStat( entity ent )
+{
+	AddEntityCallback_OnPostShieldDamage( ent, AddToTitanShieldDamageStat )
+}
+
+void function AddToTitanShieldDamageStat( entity victim, var damageInfo, float actualShieldDamage )
+{
+	if ( !victim.IsTitan() || file.titanDamageGameStat == -1 )
+		return
+
+	entity attacker = DamageInfo_GetAttacker( damageInfo )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() || attacker == victim )
+		return
+
+	if ( attacker.IsTitan() && attacker.ContextAction_IsActive() )
+		return
+
+	int shieldDamage = int( actualShieldDamage )
+	if ( shieldDamage > 0 )
+		attacker.AddToPlayerGameStat( file.titanDamageGameStat, shieldDamage )
 }
 
 void function SetRecalculateRespawnAsTitanStartPointCallback( entity functionref( entity player, entity basePoint ) callbackFunc )
@@ -752,4 +830,49 @@ float function GetTitanBuildTime(entity player)
 void function TitanPlayerHotDropsIntoLevel( entity player )
 {
 
+}
+
+void function CheckForAutoTitanDeath( entity victim, entity attacker, var damageInfo )
+{
+	if ( !IsValid( victim ) || !victim.IsTitan() )
+		return
+
+	if ( !IsValid( attacker ) )
+		return
+
+	NotifyClientsOfTitanDeath( victim, attacker, damageInfo )
+}
+
+void function NotifyClientsOfTitanDeath( entity victim, entity attacker, var damageInfo )
+{
+	if ( !IsValid( victim ) || !victim.IsTitan() )
+		return
+
+	entity dmgAttacker = DamageInfo_GetAttacker( damageInfo )
+	if ( !IsValid( dmgAttacker ) )
+		dmgAttacker = attacker
+
+	// trigger_hurt is no longer networked, so the "attacker" fails to display obituaries
+	if ( IsValid( dmgAttacker ) )
+	{
+		string attackerClassname = dmgAttacker.GetClassName()
+
+		if ( attackerClassname == "trigger_hurt" || attackerClassname == "trigger_multiple" )
+			dmgAttacker = GetEntByIndex( 0 ) // worldspawn
+	}
+
+	int attackerEHandle = victim.GetEncodedEHandle()
+	// ServerCallback_OnTitanKilled does not resolve lightweight projectile EHandles
+	if ( IsValid( dmgAttacker ) && !dmgAttacker.IsProjectile() )
+		attackerEHandle = dmgAttacker.GetEncodedEHandle()
+
+	int victimEHandle = victim.GetEncodedEHandle()
+	int scriptDamageType = DamageInfo_GetCustomDamageType( damageInfo )
+	int damageSourceId = DamageInfo_GetDamageSourceIdentifier( damageInfo )
+
+	if ( scriptDamageType & DF_VORTEX_REFIRE )
+		damageSourceId = eDamageSourceId.mp_titanweapon_vortex_shield
+
+	foreach ( entity player in GetPlayerArray() )
+		Remote_CallFunction_NonReplay( player, "ServerCallback_OnTitanKilled", attackerEHandle, victimEHandle, scriptDamageType, damageSourceId )
 }

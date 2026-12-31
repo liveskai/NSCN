@@ -234,8 +234,13 @@ bool function MeleeThread_TitanVsTitan_Internal( SyncedMelee action, entity atta
 
 	attacker.Signal( "SyncedMeleeComplete" )
 	#if MP
-	if ( attacker.IsPlayer() )
-		AddPlayerScore( attacker, "Execution" )
+	if ( IsValid( attacker ) && attacker.IsPlayer() )
+	{
+		if ( IsValid( target ) )
+			AddPlayerScore( attacker, "Execution", target )
+		else
+			AddPlayerScore( attacker, "Execution" )
+	}
 	#endif
 	return true
 }
@@ -533,6 +538,9 @@ function MeleeThread_TitanRipsPilot( table e, SyncedMelee action, entity attacke
 		target = CreateSoldier( target.GetTeam(), Vector(0,0,0), Vector(0,0,0) )
 		DispatchSpawn( target )
     	e.target <- target
+
+		target.SetInvulnerable()
+		target.SetNoTarget( true )
 	}
 
 

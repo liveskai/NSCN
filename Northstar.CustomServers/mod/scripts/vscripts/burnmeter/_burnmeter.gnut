@@ -12,16 +12,24 @@ global function UseBurnCardWeaponInCriticalSection
 global function BurnMeter_GiveRewardDirect
 global function GetBurnCardWeaponSkin
 global function InitBurnMeterPersistentData
+global function BurnMeter_TryRewardReadyMessage
+global function BurnMeter_ApplyWeaponAmpForDuration
+global function BurnMeter_PhaseRewind
 
-const float PHASE_REWIND_LENGTH = 2.0
-// taken from wraith portal in apex, assuming it's the same as tf2's
-// 0.1 can be too fast for ttf2 scripts
-const float PHASE_REWIND_PATH_SNAPSHOT_INTERVAL = 0.2 // mainly controlled by this const, the higher the rewind path will be longer, assuming this one is like vanilla's
-const int PHASE_REWIND_MAX_SNAPSHOTS = int( PHASE_REWIND_LENGTH / PHASE_REWIND_PATH_SNAPSHOT_INTERVAL ) - 1
-const int PHASE_REWIND_DATA_MAX_POSITIONS = int( PHASE_REWIND_LENGTH * 10 ) + 1 // hardcoded but maybe good
+// phase rewind
+const float RECONSTRUCT_REWIND_TICK = 0.1
+const int RECONSTRUCT_REWIND_COUNT = 100
+const float RECONSTRUCT_END_HOLD_TIME = 0.1
+const float PHASE_REWIND_DURATION = 2.0
 
+// amped weapons
 const float AMPED_WEAPONS_LENGTH = 30.0
 
+// radar jammer
+const int RADAR_JAMMER_PULSE_COUNT = 3
+const float RADAR_JAMMER_PULSE_DELAY = 0.0
+
+// map hack
 const int MAPHACK_PULSE_COUNT = 4
 const float MAPHACK_PULSE_DELAY = 2.0
 const float MAPHACK_PULSE_LENGTH = 0.5
@@ -31,6 +39,7 @@ struct
 	string forcedGlobalBurncardOverride = ""
 	table<string, int> boostRewardCount
 	table<string, int> boostLimits
+	table<entity, float> playerRewardReadyMessageTime
 } file
 
 void function BurnMeter_Init()
@@ -64,13 +73,20 @@ void function BurnMeter_Init()
 
 	// setup player callbacks
 	AddCallback_GameStateEnter( eGameState.Playing, InitBurncardsForIntroPlayers )
-	AddCallback_OnClientConnected( InitBurncardsForLateJoiner )
+	AddCallback_OnClientConnected( BurnMeter_OnClientConnected )
+	AddCallback_OnClientDisconnected( BurnMeter_OnClientDisconnected )
 
-	AddCallback_OnPlayerRespawned( StartPhaseRewindLifetime )
-	AddCallback_OnTitanBecomesPilot( RemoveAmpedWeaponsForTitanPilot )
+	AddCallback_OnPlayerRespawned( BurnMeter_OnPlayerRespawned )
+	AddCallback_OnTitanBecomesPilot( TitanBecomesPilot_TryStartTrackingPositions )
+	AddCallback_OnPilotBecomesTitan( PilotBecomesTitan_EndTrackingPositions )
 
 	// necessary signals
 	RegisterSignal( "StopAmpedWeapons" )
+	RegisterSignal( "PlayerAmpedWeaponsThink" )
+	RegisterSignal( "StartTrackingPositions" )
+	RegisterSignal( "EndTrackingPositions" )
+	RegisterSignal( "PhaseRewindCrouchPlayer" )
+	RegisterSignal( "PhaseRewindStop" )
 }
 
 void function BurnMeter_SetBoostLimit( string burnRef, int limit )
@@ -186,8 +202,7 @@ void function InitPlayerBurncards( entity player )
 	BurnReward reward = BurnReward_GetByRef( ref )
 	player.SetPlayerNetInt( TOP_INVENTORY_ITEM_BURN_CARD_ID, reward.id )
 
-	if ( IsAlive( player ) )
-		thread PhaseRewindLifetime( player )
+	TryStartTrackingPositions( player )
 }
 
 void function InitBurncardsForIntroPlayers()
@@ -197,6 +212,18 @@ void function InitBurncardsForIntroPlayers()
 		InitPlayerBurncards( player )
 }
 
+void function BurnMeter_OnClientConnected( entity player )
+{
+	file.playerRewardReadyMessageTime[ player ] <- 0.0
+	InitBurncardsForLateJoiner( player )
+}
+
+void function BurnMeter_OnClientDisconnected( entity player )
+{
+	if ( player in file.playerRewardReadyMessageTime )
+		delete file.playerRewardReadyMessageTime[ player ]
+}
+
 void function InitBurncardsForLateJoiner( entity player )
 {
 	// gotta do this, since sh_burnmeter uses this netint
@@ -204,43 +231,30 @@ void function InitBurncardsForLateJoiner( entity player )
 		InitPlayerBurncards( player )
 }
 
-void function StartPhaseRewindLifetime( entity player )
+void function BurnMeter_OnPlayerRespawned( entity player )
 {
-	thread PhaseRewindLifetime( player )
+	if ( SvPlayerInventory_ItemCount( player ) > 0 )
+		BurnMeter_TryRewardReadyMessage( player )
+
+	TryStartTrackingPositions( player )
 }
 
-void function PhaseRewindLifetime( entity player )
+bool function BurnMeter_TryRewardReadyMessage( entity player )
 {
-	player.EndSignal( "OnDestroy" )
-	player.EndSignal( "OnDeath" )
+	if ( !IsValid( player ) || player.IsTitan() ) // titan player only have smoke, should be handled by JFS_PlayerEarnMeter_CoreRewardUpdate()
+		return false
 
-	OnThreadEnd( function() : ( player )
+	if ( !( player in file.playerRewardReadyMessageTime ) )
+		file.playerRewardReadyMessageTime[ player ] <- 0.0
+
+	if ( Time() >= file.playerRewardReadyMessageTime[ player ] )
 	{
-		player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.clear()
-	})
-
-	while ( true )
-	{
-		PhaseRewindData rewindData
-		rewindData.origin = player.GetOrigin()
-		rewindData.angles = < 0, player.EyeAngles().y, 0 >
-		rewindData.velocity = player.GetVelocity()
-		rewindData.wasInContextAction = player.ContextAction_IsActive()
-		rewindData.wasCrouched = player.IsCrouched()
-
-		if ( player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.len() >= PHASE_REWIND_DATA_MAX_POSITIONS )
-		{
-			// shift all snapshots left
-			for ( int i = 0; i < PHASE_REWIND_DATA_MAX_POSITIONS - 1; i++ )
-				player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions[ i ] = player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions[ i + 1 ]
-
-			player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions[ PHASE_REWIND_DATA_MAX_POSITIONS - 1 ] = rewindData
-		}
-		else
-			player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.append( rewindData )
-
-		wait PHASE_REWIND_PATH_SNAPSHOT_INTERVAL
+		Remote_CallFunction_Replay( player, "ServerCallback_RewardReadyMessage", Time() - GetPlayerLastRespawnTime( player ) )
+		file.playerRewardReadyMessageTime[ player ] = Time() + 8.0 // shortest wait time in ServerCallback_RewardReadyMessage()
+		return true
 	}
+
+	return false
 }
 
 void function RunBurnCardUseFunc( entity player, string itemRef )
@@ -281,7 +295,7 @@ void function UseBurnCardWeaponInCriticalSection( entity weapon, entity ownerPla
 void function BurnMeter_GiveRewardDirect( entity player, string itemRef )
 {
 	PlayerInventory_PushInventoryItemByBurnRef( player, itemRef )
-	Remote_CallFunction_Replay( player, "ServerCallback_RewardReadyMessage", player.s.respawnTime )
+	BurnMeter_TryRewardReadyMessage( player )
 }
 
 int function GetBurnCardWeaponSkin( entity weapon )
@@ -299,60 +313,113 @@ void function InitBurnMeterPersistentData( entity player )
 void function PlayerUsesAmpedWeaponsBurncard( entity player )
 {
 	thread PlayerUsesAmpedWeaponsBurncardThreaded( player )
-	
 }
 
 void function PlayerUsesAmpedWeaponsBurncardThreaded( entity player )
 {
-	player.Signal( "StopAmpedWeapons" ) 
-	player.EndSignal("StopAmpedWeapons")
-	
-	array<entity> weapons = player.GetMainWeapons()
-	//weapons.extend( player.GetOffhandWeapons() ) // idk? unsure of vanilla behaviour here
-	foreach ( entity weapon in weapons )
-	{
-		if( weapon.GetWeaponPrimaryClipCountMax() > 0 )
-			weapon.SetWeaponPrimaryClipCount( weapon.GetWeaponPrimaryClipCountMax() ) // kind of a fix to get ammo to full, cba to give new weapon
+	PlayBattleChatterLine( player, "bc_pAmp" )
 
-		weapon.RemoveMod( "silencer" ) // both this and the burnmod will override firing fx, if a second one overrides this we crash
-		foreach ( string mod in GetWeaponBurnMods( weapon.GetWeaponClassName() ) )
-		{
-			// catch incompatibilities just in case
-			try
-			{
-				weapon.AddMod( mod )
-			}
-			catch( ex )
-			{
-				weapons.removebyvalue( weapon )
-			}
-		}
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDeath" )
+	player.Signal( "PlayerAmpedWeaponsThink" )
+	player.EndSignal( "PlayerAmpedWeaponsThink" )
 
-		// needed to display amped weapon time left
-		weapon.SetScriptFlags0( weapon.GetScriptFlags0() | WEAPONFLAG_AMPED )
-		weapon.SetScriptTime0( Time() + AMPED_WEAPONS_LENGTH )
-	}
-
-	wait AMPED_WEAPONS_LENGTH
-
-	// note: weapons may have been destroyed or picked up by other people by this point, so need to verify this
-	foreach ( entity weapon in weapons )
-	{
-		if ( !IsValid( weapon ) )
-			continue
-
-		foreach ( string mod in GetWeaponBurnMods( weapon.GetWeaponClassName() ) )
-			weapon.RemoveMod( mod )
-
-		weapon.SetScriptFlags0( weapon.GetScriptFlags0() & ~WEAPONFLAG_AMPED )
-	}
+	foreach ( entity weapon in player.GetMainWeapons() )
+		BurnMeter_ApplyWeaponAmpForDuration( weapon, AMPED_WEAPONS_LENGTH )
 }
 
-void function RemoveAmpedWeaponsForTitanPilot( entity player, entity titan )
+void function BurnMeter_ApplyWeaponAmpForDuration( entity weapon, float duration )
 {
-	foreach ( entity weapon in player.GetMainWeapons() )
-		foreach ( string mod in GetWeaponBurnMods( weapon.GetWeaponClassName() ) )
-			weapon.RemoveMod( mod )
+	thread ApplyWeaponAmpForDuration_Threaded( weapon, duration )
+}
+
+void function ApplyWeaponAmpForDuration_Threaded( entity weapon, float duration )
+{
+	if ( !IsValid( weapon ) )
+		return
+
+	weapon.EndSignal( "OnDestroy" )
+	// signal to stop previous amped weapon thread
+	weapon.Signal( "StopAmpedWeapons" )
+	// this signal is also sent by StoreWeapons() in _titan_transfer.nut
+	// if duration < 0 (permanent amp), do not stop on titan transfer
+	if ( duration >= 0 )
+		weapon.EndSignal( "StopAmpedWeapons" )
+
+	// append the first burnmod for weapon by default
+	array<string> burnMods = GetWeaponBurnMods( weapon.GetWeaponClassName() )
+	string mainBurnMod = ""
+	if ( burnMods.len() > 0 )
+		mainBurnMod = burnMods[0]
+
+	if ( mainBurnMod == "" )
+		return
+
+	// defensive fix for weapons that already have a burnmod (e.g. permanent amp)
+	if ( weapon.HasMod( mainBurnMod ) )
+		return
+
+	array<string> emptyStringArray
+	table< string, array<string> > weaponMod =
+	{
+		[ "modsToRemove" ] = clone emptyStringArray,
+		[ "modsToRestore" ] = clone emptyStringArray,
+	}
+
+	OnThreadEnd
+	(
+		function(): ( weapon, weaponMod )
+		{
+			if ( IsValid( weapon ) )
+			{
+				foreach ( string mod in weaponMod[ "modsToRemove" ] )
+					weapon.RemoveMod( mod )
+
+				foreach ( string mod in weaponMod[ "modsToRestore" ] )
+					weapon.AddMod( mod )
+
+				weapon.SetScriptFlags0( weapon.GetScriptFlags0() & ~WEAPONFLAG_AMPED )
+				weapon.SetScriptTime0( 0.0 )
+			}
+		}
+	)
+
+	if ( weapon.GetScriptFlags0() & WEAPONFLAG_AMPED )
+	{
+		weapon.SetScriptFlags0( weapon.GetScriptFlags0() & ~WEAPONFLAG_AMPED )
+		weapon.SetScriptTime0( 0.0 )
+	}
+
+	// HACK for silencer: both silencer and burnmod override firing fx
+	if ( weapon.HasMod( "silencer" ) )
+	{
+		weapon.RemoveMod( "silencer" )
+		weaponMod[ "modsToRestore" ].append( "silencer" )
+	}
+
+	// catch incompatibilities just in case
+	try
+	{
+		weapon.AddMod( mainBurnMod )
+		weaponMod[ "modsToRemove" ].append( mainBurnMod )
+	}
+	catch ( ex )
+	{
+		weapon.RemoveMod( mainBurnMod )
+		return
+	}
+
+	// needed to display amped weapon time left
+	weapon.SetScriptFlags0( weapon.GetScriptFlags0() | WEAPONFLAG_AMPED )
+	if ( duration >= 0 )
+	{
+		weapon.SetScriptTime0( Time() + duration )
+		wait duration
+	}
+	else
+	{
+		WaitForever()
+	}
 }
 
 void function PlayerUsesSmartPistolBurncard( entity player )
@@ -370,12 +437,28 @@ void function PlayerUsesSmartPistolBurncard( entity player )
 
 void function PlayerUsesRadarJammerBurncard( entity player )
 {
+	thread PlayerUsesRadarJammerBurncardThreaded( player )
+}
+
+void function PlayerUsesRadarJammerBurncardThreaded( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+
 	foreach ( entity otherPlayer in GetPlayerArray() )
 	{
+		MessageToPlayer( otherPlayer, eEventNotifications.Clear, player )
 		MessageToPlayer( otherPlayer, eEventNotifications.BurnMeter_RadarJammerUsed, player )
+	}
 
-		if ( otherPlayer.GetTeam() != player.GetTeam() )
-			StatusEffect_AddTimed( otherPlayer, eStatusEffect.minimap_jammed, 1.0, RADAR_JAM_TIME, RADAR_JAM_TIME )
+	for ( int i = 0; i < RADAR_JAMMER_PULSE_COUNT; i++ )
+	{
+		foreach ( entity otherPlayer in GetPlayerArray() )
+		{
+			if ( otherPlayer.GetTeam() != player.GetTeam() )
+				StatusEffect_AddTimed( otherPlayer, eStatusEffect.minimap_jammed, 1.0, BURN_METER_RADAR_JAMMER_PULSE_DURATION, BURN_METER_RADAR_JAMMER_EASE_OFF_TIME )
+		}
+
+		wait BURN_METER_RADAR_JAMMER_PULSE_DURATION + BURN_METER_RADAR_JAMMER_EASE_OFF_TIME + RADAR_JAMMER_PULSE_DELAY
 	}
 }
 
@@ -390,13 +473,15 @@ void function PlayerUsesMaphackBurncardThreaded( entity player )
 
 	// If the user disconnects, we need to clean up hanging sonar effects, so hold relevant data here.
 	int playerTeam = player.GetTeam()
-	bool cleanup = false
+	table results = {
+		shouldCleanup = false
+	}
 	array<entity> entities, affectedEntities
 
 	OnThreadEnd(
-		function() : ( cleanup, playerTeam, affectedEntities )
+		function() : ( results, playerTeam, affectedEntities )
 		{
-			if ( !cleanup ) // Map hack ended when sonar wasn't active, no cleanup needed
+			if ( !results.shouldCleanup ) // Map hack ended when sonar wasn't active, no cleanup needed
 				return
 			
 			foreach ( entity ent in affectedEntities )
@@ -441,7 +526,7 @@ void function PlayerUsesMaphackBurncardThreaded( entity player )
 				SonarStart( ent, player.GetOrigin(), playerTeam, player )
 			}
 		}
-		cleanup = true
+		results.shouldCleanup = true
 		wait MAPHACK_PULSE_LENGTH
 
 		DecrementSonarPerTeam( playerTeam )
@@ -451,7 +536,7 @@ void function PlayerUsesMaphackBurncardThreaded( entity player )
 			if ( IsValid( ent ) )
 				SonarEnd( ent, playerTeam )
 		}
-		cleanup = false
+		results.shouldCleanup = false
 		affectedEntities.clear()
 		wait MAPHACK_PULSE_DELAY - MAPHACK_PULSE_LENGTH
 	}
@@ -459,66 +544,113 @@ void function PlayerUsesMaphackBurncardThreaded( entity player )
 
 void function PlayerUsesPhaseRewindBurncard( entity player )
 {
-	thread PlayerUsesPhaseRewindBurncardThreaded( player )
+	BurnMeter_PhaseRewind( player, PHASE_REWIND_DURATION )
 }
 
-void function PlayerUsesPhaseRewindBurncardThreaded( entity player )
+// PhaseShift() ends rodeo and refuses to activate inside an evac ship
+void function BurnMeter_PhaseRewind( entity player, float rewindDuration = -1 ) // -1 means shift all nodes
+{
+	float phaseDuration = rewindDuration >= 0
+		? ( rewindDuration + 0.5 )
+		: max( PHASE_REWIND_DURATION + 0.5, player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.len() * 0.05 + 0.5 )
+	if ( PhaseShift( player, 0.0, phaseDuration ) )
+		thread BurnMeter_PhaseRewind_threaded( player, rewindDuration )
+}
+
+void function BurnMeter_PhaseRewind_threaded( entity player, float rewindDuration )
 {
 	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "OnDeath" )
 
-	entity mover = CreateScriptMover( player.GetOrigin(), player.GetAngles() )
-	player.SetParent( mover, "REF" )
-
-	OnThreadEnd( function() : ( player, mover )
-	{
-		if ( IsValid( player ) )
-		{
-			CancelPhaseShift( player )
-			player.DeployWeapon()
-			player.SetPredictionEnabled( true )
-			player.ClearParent()
-			ViewConeFree( player )
-		}
-		if ( IsValid( mover ) )
-			mover.Destroy()
-	})
-
-	array<PhaseRewindData> positions = clone player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions
-
-	array<PhaseRewindData> tempArray
-	int segment = positions.len() / PHASE_REWIND_MAX_SNAPSHOTS
-	for( int i = 0; i < PHASE_REWIND_MAX_SNAPSHOTS; i++ )
-	{
-		if( positions.len() <= segment * i )
-			break
-		tempArray.append( positions[ segment * i ] )
-	}
-	positions = tempArray
-
-	vector startOrigin = player.GetOrigin()
-	ViewConeZero( player )
-	player.HolsterWeapon()
 	player.SetPredictionEnabled( false )
-	PhaseShift( player, 0.0, positions.len() * PHASE_REWIND_PATH_SNAPSHOT_INTERVAL * 1.5 )
+	HolsterAndDisableWeapons( player )
+
+	entity mover = CreateScriptMover( player.GetOrigin(), player.GetAngles() )
+
+	PhaseRewindData rewindData
+	rewindData.origin = player.GetOrigin()
+	rewindData.angles = player.GetAngles()
+	rewindData.wasInContextAction = player.ContextAction_IsActive()
+	rewindData.wasCrouched = player.IsCrouched()
+
+	OnThreadEnd(
+		function() : ( player, mover, rewindData )
+		{
+			if ( IsValid( player ) )
+			{
+				player.SetPredictionEnabled( true )
+				CancelPhaseShift( player )
+				DeployAndEnableWeapons( player )
+				player.ClearParent()
+				player.SetVelocity( <0, 0, 10> )
+				player.SetOrigin( rewindData.origin )
+				player.SetAngles( rewindData.angles )
+
+				player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.clear()
+				player.p.burnCardPhaseRewindStruct.phaseRetreatShouldSave = true
+
+				// fix position after rewind
+				PutPhaseRewindedPlayerInSafeSpot( player, 1 )
+			}
+
+			// destroy mover after player being clear parented
+			if ( IsValid( mover ) )
+				mover.Destroy()
+		}
+	)
+
+	player.p.burnCardPhaseRewindStruct.phaseRetreatShouldSave = false
+
+	WaitFrame()
+
 	EmitSoundOnEntityOnlyToPlayer( player, player, "pilot_phaserewind_1p" )
 	EmitSoundOnEntityExceptToPlayer( player, player, "pilot_phaserewind_3p" )
 
-	for ( int i = positions.len() - 1; i > -1; i-- )
-	{
-		// should looks better?
-		float moveTime = PHASE_REWIND_PATH_SNAPSHOT_INTERVAL + 0.1
-		player.SetVelocity( -positions[ i ].velocity )
-		mover.NonPhysicsMoveTo( positions[ i ].origin, moveTime, 0, 0 )
-		mover.NonPhysicsRotateTo( positions[ i ].angles, moveTime, 0, 0 )
-		wait PHASE_REWIND_PATH_SNAPSHOT_INTERVAL
-	}
-	player.SetVelocity( <0, 0, 0> )
-	if( positions.len() > 0 && positions[0].wasCrouched )
-		player.SetOrigin( player.GetOrigin() + < 0, 0, 20 > )
+	player.SetParent( mover, "REF", false )
+	ViewConeZeroInstant( player )
+	array<PhaseRewindData> savedPositions = player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions
 
-	// fix position after rewind
-	PutPhaseRewindedPlayerInSafeSpot( player, 1 )
+	bool rewindEndAfterTime = rewindDuration >= 0
+	float rewindEndTime = Time() + rewindDuration
+	for ( int i = savedPositions.len() - 1; i >= 0; i-- )
+	{
+		mover.NonPhysicsMoveTo( savedPositions[i].origin, RECONSTRUCT_REWIND_TICK, 0, 0 )
+		mover.NonPhysicsRotateTo( savedPositions[i].angles, RECONSTRUCT_REWIND_TICK, 0, 0 )
+		rewindData.origin = savedPositions[i].origin
+		rewindData.angles = savedPositions[i].angles
+		player.SetVelocity( savedPositions[i].velocity )
+		rewindData.velocity = savedPositions[i].velocity
+		rewindData.wasInContextAction = savedPositions[i].wasInContextAction
+		rewindData.wasCrouched = savedPositions[i].wasCrouched
+		if ( rewindData.wasCrouched )
+		{
+			thread PhaseRewindCrouchPlayer( player )
+		}
+
+		WaitFrame()
+
+		if ( rewindEndAfterTime && Time() > rewindEndTime )
+			return
+	}
+}
+
+void function PhaseRewindCrouchPlayer( entity player )
+{
+	Signal( player, "PhaseRewindCrouchPlayer" )
+	EndSignal( player, "OnDestroy" )
+	EndSignal( player, "OnDeath" )
+	EndSignal( player, "PhaseRewindCrouchPlayer" )
+	player.ForceCrouch()
+	OnThreadEnd(
+		function() : ( player )
+		{
+			if ( IsValid( player ) )
+			{
+				player.UnforceCrouch()
+			}
+		}
+	)
+	wait 0.2
 }
 
 void function PutPhaseRewindedPlayerInSafeSpot( entity player, int severity )
@@ -547,7 +679,78 @@ void function PutPhaseRewindedPlayerInSafeSpot( entity player, int severity )
 		return
 
 	return PutPhaseRewindedPlayerInSafeSpot( player, severity + 5 )
+}
 
+void function TitanBecomesPilot_TryStartTrackingPositions( entity playerPilot, entity npcTitan )
+{
+	TryStartTrackingPositions( playerPilot )
+}
+
+void function PilotBecomesTitan_EndTrackingPositions( entity playerTitan, entity npcTitan )
+{
+	EndTrackingPositions( playerTitan )
+}
+
+void function TryStartTrackingPositions( entity player )
+{
+	if ( !IsValid( player ) || player.IsTitan() )
+		return
+
+	if ( !IsAlive( player ) )
+		return
+
+	if ( player.IsPhaseShifted() )
+		return
+
+	thread StartTrackingPositions( player )
+}
+
+void function EndTrackingPositions( entity player )
+{
+	if ( IsValid( player ) )
+		player.Signal( "EndTrackingPositions" )
+}
+
+void function StartTrackingPositions( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "EndTrackingPositions" )
+	player.Signal( "StartTrackingPositions" )
+	player.EndSignal( "StartTrackingPositions" )
+	player.EndSignal( "OnDeath" )
+
+	OnThreadEnd(
+		function() : ( player )
+		{
+			if ( IsValid( player ) )
+			{
+				player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.clear()
+			}
+		}
+	)
+
+	int maxSaves = 60
+
+	while ( 1 )
+	{
+		if ( player.p.burnCardPhaseRewindStruct.phaseRetreatShouldSave && !player.IsTitan() )
+		{
+			vector origin = player.GetOriginOutOfTraversal()
+			vector angles = <0, player.CameraAngles().y, 0>
+
+			PhaseRewindData data
+			data.origin = origin
+			data.angles = angles
+			data.velocity = player.GetVelocity()
+			data.wasInContextAction = player.ContextAction_IsActive()
+			data.wasCrouched = player.IsCrouched()
+
+			player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.append( data )
+			if ( player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.len() > maxSaves )
+				player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions.remove( 0 )
+		}
+		WaitFrame()
+	}
 }
 
 void function PlayerUsesNukeTitanBurncard( entity player )
@@ -582,26 +785,8 @@ void function PlayerUsesNukeBurncardThreaded( entity player )
 
 void function PlayerUsesPermanentAmpedWeaponsBurncard( entity player )
 {
-	array<entity> weapons = player.GetMainWeapons()
-	//weapons.extend( player.GetOffhandWeapons() ) // idk? unsure of vanilla behaviour here
-	foreach ( entity weapon in weapons )
-	{
-		weapon.RemoveMod( "silencer" ) // both this and the burnmod will override firing fx, if a second one overrides this we crash
-		foreach ( string mod in GetWeaponBurnMods( weapon.GetWeaponClassName() ) )
-		{
-			// catch incompatibilities just in case
-			try
-			{
-				weapon.AddMod( mod )
-			}
-			catch( ex )
-			{
-				weapons.removebyvalue( weapon )
-			}
-		}
-
-		weapon.SetScriptFlags0( weapon.GetScriptFlags0() | WEAPONFLAG_AMPED )
-	}
+	foreach ( entity weapon in player.GetMainWeapons() )
+		BurnMeter_ApplyWeaponAmpForDuration( weapon, -1 ) // -1 means infinite duration
 }
 
 void function PlayerUsesHarvesterShieldBurncard( entity player )

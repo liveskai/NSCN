@@ -45,7 +45,9 @@ function HealthRegenInit()
 		AddSoulInitFunc( TitanHealthDecayThink )
 	}
 
+	#if SP
 	AddSoulInitFunc( TitanHealthRegenThink )
+	#endif
 
 	if ( TitanShieldDecayEnabled() )
 	{

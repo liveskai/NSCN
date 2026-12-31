@@ -95,6 +95,7 @@ void function MFDThink()
 		{
 			Remote_CallFunction_NonReplay( player, "SCB_MarkedChanged" )
 			Remote_CallFunction_NonReplay( player, "ServerCallback_MFD_StartNewMarkCountdown", Time() + MFD_COUNTDOWN_TIME )
+			PlayFactionDialogueToPlayer( "mfd_markCountdown", player )
 		}
 		
 		// reset if mark leaves
@@ -105,6 +106,7 @@ void function MFDThink()
 			if ( !IsValid( imcMark ) || !IsValid( militiaMark ) )
 			{
 				shouldReset = true
+				MessageToAll( eEventNotifications.MarkedForDeathMarkedDisconnected )
 				break
 			}
 				
@@ -169,6 +171,8 @@ void function MarkPlayers( entity imcMark, entity militiaMark )
 			imcMark.Minimap_Hide( TEAM_MILITIA, null )
 		if ( IsValid( militiaMark ) )
 			militiaMark.Minimap_Hide( TEAM_IMC, null )
+		if ( !IsValid( imcMark ) || !IsValid( militiaMark ) )
+			MessageToAll( eEventNotifications.MarkedForDeathMarkedDisconnected )
 		
 		foreach ( entity player in GetPlayerArray() )
 			Remote_CallFunction_NonReplay( player, "SCB_MarkedChanged" )
@@ -181,14 +185,27 @@ void function MarkPlayers( entity imcMark, entity militiaMark )
 	// set marks
 	level.mfdActiveMarkedPlayerEnt[ TEAM_IMC ].SetOwner( imcMark )
 	level.mfdActiveMarkedPlayerEnt[ TEAM_MILITIA ].SetOwner( militiaMark )
+	AddPlayerScore( imcMark, "MFDMarked", imcMark )
+	AddPlayerScore( militiaMark, "MFDMarked", militiaMark )
 	imcMark.Minimap_AlwaysShow( TEAM_MILITIA, null )
 	militiaMark.Minimap_AlwaysShow( TEAM_IMC, null )
+
+	string dialogueName = "mfd_targetsMarkedLong"
+	if ( CoinFlip() )
+		dialogueName = "mfd_targetsMarkedShort"
+
+	PlayFactionDialogueToTeamExceptPlayer( dialogueName, TEAM_IMC, imcMark )
+	PlayFactionDialogueToPlayer( "mfd_youAreMarked", imcMark )
+	PlayFactionDialogueToTeamExceptPlayer( dialogueName, TEAM_MILITIA, militiaMark )
+	PlayFactionDialogueToPlayer( "mfd_youAreMarked", militiaMark )
 	
 	foreach ( entity player in GetPlayerArray() )
 		Remote_CallFunction_NonReplay( player, "SCB_MarkedChanged" )
 		
 	// wait until mark dies
-	entity deadMark = expect entity( svGlobal.levelEnt.WaitSignal( "MarkKilled" ).mark )
+	table result = svGlobal.levelEnt.WaitSignal( "MarkKilled" )
+	entity deadMark = expect entity( result.mark )
+	entity markKiller = expect entity( result.killer )
 	if ( !IsValid( deadMark ) || !IsIMCOrMilitiaTeam( deadMark.GetTeam() ) )
 		return
 	
@@ -203,6 +220,21 @@ void function MarkPlayers( entity imcMark, entity militiaMark )
 		AddPlayerScore( livingMark, "ChallengeMFD" )
 		SetPlayerChallengeMeritScore( livingMark )
 	}
+
+	// score events and dialogues
+	// friendlies
+	PlayFactionDialogueToTeamExceptPlayer( "mfd_markDownEnemy", livingMark.GetTeam(), livingMark )
+	if ( markKiller == livingMark ) // marked killed enemy mark!
+	{
+		AddPlayerScore( livingMark, "MarkedKilledMarked", livingMark )
+	}
+	else
+	{
+		AddPlayerScore( livingMark, "MarkedSurvival" )
+		PlayFactionDialogueToPlayer( "mfd_youOutlastedEnemy", livingMark )
+	}
+	// enemies
+	PlayFactionDialogueToTeam( "mfd_markDownFriendly", deadMark.GetTeam() )
 	
 	// thread this so we don't kill our own thread
 	thread AddTeamScore( livingMark.GetTeam(), 1 )
@@ -212,21 +244,50 @@ void function UpdateMarksForKill( entity victim, entity attacker, var damageInfo
 {
 	if ( victim == GetMarked( victim.GetTeam() ) )
 	{
-		// handle suicides. Not sure what the actual message is that vanilla shows for this
-		// but this will prevent crashing for now
 		bool isSuicide = IsSuicide( victim, attacker, DamageInfo_GetDamageSourceIdentifier( damageInfo ) )
-		entity actualAttacker = isSuicide ? victim : attacker
-
-		MessageToAll( eEventNotifications.MarkedForDeathKill, null, victim, actualAttacker.GetEncodedEHandle() )
-		svGlobal.levelEnt.Signal( "MarkKilled", { mark = victim } )
-		
-		if ( !isSuicide && attacker.IsPlayer() )
+		int attackerEHandle = victim.GetEncodedEHandle() // by default we just use victim's EHandle
+		if ( !isSuicide && IsValid( attacker ) )
 		{
+			// sometimes worldSpawn killing a mark will crash all clients, worldSpawn entity doesn't have a .GetPlayerName() function
+			if ( attacker.IsNPC() || attacker.IsPlayer() )
+				attackerEHandle = attacker.GetEncodedEHandle()
+		}
+		if ( attackerEHandle != -1 )
+		{
+			// when victim has a parent, client code sometimes gets its parent's .GetPlayerName()
+			// and it will cause a crash if parent is not a player entity!
+			if ( victim.GetParent() != null )
+				victim.ClearParent()
+			MessageToAll( eEventNotifications.MarkedForDeathKill, null, victim, attackerEHandle )
+		}
+
+		svGlobal.levelEnt.Signal( "MarkKilled", { mark = victim, killer = attacker } )
+		
+		if ( !isSuicide && IsValid( attacker ) && attacker.IsPlayer() )
+		{
+			if ( GetMarked( attacker.GetTeam() ) != attacker ) // if marked killed marked, it's handled in MarkPlayers
+				AddPlayerScore( attacker, "MarkedTargetKilled" )
+			PlayFactionDialogueToPlayer( "mfd_youKilledMark", attacker )
 			attacker.SetPlayerGameStat( PGS_ASSAULT_SCORE, attacker.GetPlayerGameStat( PGS_ASSAULT_SCORE ) + 1 )
 			if( !HasPlayerCompletedMeritScore( attacker ) )
 			{
 				AddPlayerScore( attacker, "ChallengeMFD" )
 				SetPlayerChallengeMeritScore( attacker )
+			}
+		}
+	}
+	else
+	{
+		if ( IsValid( attacker ) && attacker.IsPlayer() ) // avoid npcs or worldSpawn becoming attacker
+		{
+			entity friendlyMark = GetMarked( attacker.GetTeam() )
+			if ( IsValid( friendlyMark ) )
+			{
+				if ( attacker != victim && attacker != friendlyMark ) // prevent suicides
+				{
+					if ( Distance( friendlyMark.GetOrigin(), victim.GetOrigin() ) <= 750 ) // close enough! you saved the mark!
+						AddPlayerScore( attacker, "MarkedEscort" )
+				}
 			}
 		}
 	}

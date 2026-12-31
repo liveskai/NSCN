@@ -205,6 +205,9 @@ void function TryFriendlyPassingNearby( entity grunt )
 {
 	grunt.EndSignal( "OnDeath" )
 
+	if ( !IsGrunt( grunt ) )
+		return
+
 	if ( NPC_GruntChatterSPEnabled( grunt ) )
 		return
 

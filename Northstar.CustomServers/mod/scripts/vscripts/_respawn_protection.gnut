@@ -10,11 +10,14 @@ void function OnPlayerRespawned( entity player )
 }
 
 void function RespawnProtection( entity player , float time ){
+	if ( !IsValid( player ) || time <= 0.0 )
+		return
+
 	OnThreadEnd(
 		function() : ( player )
 		{
 			//cancel protect if player attack
-			if( IsDemigod( player ) )
+			if( IsValid( player ) && IsDemigod( player ) )
 			{
 				DisableDemigod( player );
 			}

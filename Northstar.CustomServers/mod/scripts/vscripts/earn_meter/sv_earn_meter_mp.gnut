@@ -4,7 +4,23 @@ global function EarnMeterMP_SetTitanLoadout
 global function EarnMeterMP_SetPassiveMeterGainEnabled
 global function EarnMeterMP_SetBoostByRef
 
+// when client display a 99% frac, server actually has "0.989999"
+// needs to add a small amount to avoid earnmeter displays as 99% but player can't earn goal
+const float EARNMETER_FRAC_FIX				= 0.000001
+const float EARNMETER_GAIN_FRAC				= 0.01 + EARNMETER_FRAC_FIX
+const float EARNMETER_GAIN_INTERVAL			= 5.0
+
+// for EarnMeterMP_PlayerLifeThink() to store player's reward and restore it on dying as titan
+struct PlayerSavedEarnMeterReward
+{
+	string pilotRewardRef
+	float pilotRewardFrac
+}
+
 struct {
+	array<string> catchedUpUIDs
+	table<entity, float> playerLastPassiveGainTime
+
 	float playingStartTime
 	bool passiveMeterGainEnabled = true
 } file
@@ -14,9 +30,12 @@ void function Sv_EarnMeterMP_Init()
 	if ( !EARNMETER_ENABLED )
 		return
 
-	AddCallback_OnClientConnected( SetupPlayerEarnMeter )
+	AddCallback_OnClientConnected( EarnMeterMP_OnClientConnected )
+	AddCallback_OnClientDisconnected( EarnMeterMP_OnClientDisconnected )
 	AddCallback_GameStateEnter( eGameState.Playing, OnPlaying ) // can't change boost after prematch
 	AddCallback_OnPlayerRespawned( OnPlayerRespawned )
+
+	RegisterSignal( "EarnMeterMP_PlayerLifeThink" )
 }
 
 void function EarnMeterMP_SetTitanLoadout( entity player )
@@ -32,16 +51,47 @@ void function EarnMeterMP_SetPassiveMeterGainEnabled( bool enabled )
 	file.passiveMeterGainEnabled = enabled
 }
 
+void function EarnMeterMP_OnClientConnected( entity player )
+{
+	file.playerLastPassiveGainTime[ player ] <- Time()
+
+	SetupPlayerEarnMeter( player )
+
+	// catchup bonus for late joiners
+	thread DelayedCatchUpEarnMeter( player )
+}
+
+void function EarnMeterMP_OnClientDisconnected( entity player )
+{
+	if ( player in file.playerLastPassiveGainTime )
+		delete file.playerLastPassiveGainTime[ player ]
+}
+
 void function SetupPlayerEarnMeter( entity player )
 {
 	PlayerEarnMeter_Reset( player )
 
 	string burncardRef = GetSelectedBurnCardRef( player )
 	EarnMeterMP_SetBoostByRef( player, burncardRef )
+}
 
-	// catchup bonus for late joiners
-	// todo: maths on this is fine but for some reason it won't set correctly, could be getting reset somewhere?
-	PlayerEarnMeter_AddOwnedFrac( player, ( ( Time() - file.playingStartTime ) / 4.0 ) * 0.01 )
+void function DelayedCatchUpEarnMeter( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+
+	WaitFrame() // wait for earnmeter being reset
+	if ( !IsValid( player ) )
+		return
+
+	string uid = player.GetUID()
+	if ( GetGameState() >= eGameState.Playing && file.passiveMeterGainEnabled && file.playingStartTime > 0.0 && Time() > file.playingStartTime )
+	{
+		if ( uid == "" || !file.catchedUpUIDs.contains( uid ) )
+			PlayerEarnMeter_AddOwnedFrac( player, ( ( Time() - file.playingStartTime ) / EARNMETER_GAIN_INTERVAL ) * EARNMETER_GAIN_FRAC )
+	}
+
+	if ( uid != "" && !file.catchedUpUIDs.contains( uid ) )
+		file.catchedUpUIDs.append( uid )
 }
 
 void function OnPlaying()
@@ -66,9 +116,6 @@ void function OnPlaying()
 void function OnPlayerRespawned( entity player )
 {
 	thread EarnMeterMP_PlayerLifeThink( player )
-
-	if ( PlayerEarnMeter_IsRewardAvailable( player ) )
-		EarnMeterMP_BoostEarned( player )
 }
 
 void function EarnMeterMP_ReplaceReward( entity player, EarnObject reward, float rewardFrac )
@@ -76,50 +123,78 @@ void function EarnMeterMP_ReplaceReward( entity player, EarnObject reward, float
 	PlayerEarnMeter_Reset( player )
 	if ( reward.id < 0 )
 		return
-	PlayerEarnMeter_SetReward( player, reward )
-	PlayerEarnMeter_SetRewardFrac( player, rewardFrac )
 
-	if( PlayerEarnMeter_GetRewardFrac( player ) != 0 )
-		PlayerEarnMeter_EnableReward( player )
+	if ( player.IsTitan() || Riff_BoostAvailability() != eBoostAvailability.Disabled )
+	{
+		PlayerEarnMeter_SetReward( player, reward )
+		PlayerEarnMeter_SetRewardFrac( player, rewardFrac )
+
+		if ( ( PlayerEarnMeter_GetMode( player ) == eEarnMeterMode.DEFAULT || PlayerEarnMeter_GetMode( player ) == eEarnMeterMode.CORE )
+			&& PlayerEarnMeter_GetRewardFrac( player ) != 0 )
+			PlayerEarnMeter_EnableReward( player )
+	}
 }
 
 void function EarnMeterMP_PlayerLifeThink( entity player )
 {
+	player.Signal( "EarnMeterMP_PlayerLifeThink" )
+	player.EndSignal( "EarnMeterMP_PlayerLifeThink" )
+
 	player.EndSignal( "OnDeath" )
 	player.EndSignal( "OnDestroy" )
 
-	EarnObject pilotReward = PlayerEarnMeter_GetReward( player ) 
-	float pilotRewardFrac = PlayerEarnMeter_GetRewardFrac( player )
+	PlayerSavedEarnMeterReward playerLifetimeReward
+	playerLifetimeReward.pilotRewardRef = PlayerEarnMeter_GetReward( player ).ref
+	playerLifetimeReward.pilotRewardFrac = PlayerEarnMeter_GetRewardFrac( player )
+
 	int lastEarnMeterMode = PlayerEarnMeter_GetMode( player )
-	float lastPassiveGainTime = Time()
+	file.playerLastPassiveGainTime[ player ] <- Time()
+
+	TryTitanSoonAnnouncement( player )
 
 	OnThreadEnd(
-		function() : ( player, pilotReward, pilotRewardFrac )
+		function() : ( player, playerLifetimeReward )
 		{
 			if ( !IsValid( player ) )
 				return
 
 			// Resets the meter to the pilot version if the player dies in a titan or while their titan is alive (otherwise they can be stuck with e-smoke)
 			int earnMode = PlayerEarnMeter_GetMode( player )
-			if( earnMode != eEarnMeterMode.DEFAULT )
-				EarnMeterMP_ReplaceReward( player, pilotReward, pilotRewardFrac )
+			if ( earnMode != eEarnMeterMode.DEFAULT )
+			{
+				if ( playerLifetimeReward.pilotRewardRef != "" )
+					EarnMeterMP_ReplaceReward( player, EarnObject_GetByRef( playerLifetimeReward.pilotRewardRef ), playerLifetimeReward.pilotRewardFrac )
+				PlayerEarnMeter_DisableReward( player )
+			}
 		}
 	)
 
 	while ( true )
 	{
+		if ( !( player in file.playerLastPassiveGainTime ) )
+			file.playerLastPassiveGainTime[ player ] <- Time()
+
+		if ( GetGameState() < eGameState.Playing ) // Prematch
+			file.playerLastPassiveGainTime[ player ] = Time()
+
 		int desiredEarnMeterMode
+		entity petTitan = player.GetPetTitan()
+		entity soul = player.GetTitanSoul()
 
 		if ( player.IsTitan() )
 		{
-			entity soul = player.GetTitanSoul()
-			if ( SoulTitanCore_GetExpireTime( soul ) > Time() )
+			file.playerLastPassiveGainTime[ player ] = Time()
+
+			if ( IsValid( soul ) && SoulTitanCore_GetExpireTime( soul ) > Time() )
 				desiredEarnMeterMode = eEarnMeterMode.CORE_ACTIVE
 			else
 				desiredEarnMeterMode = eEarnMeterMode.CORE
 		}
-		else if ( IsValid( player.GetPetTitan() ) )
+		else if ( IsValid( petTitan ) )
+		{
+			file.playerLastPassiveGainTime[ player ] = Time()
 			desiredEarnMeterMode = eEarnMeterMode.PET
+		}
 		else
 			desiredEarnMeterMode = eEarnMeterMode.DEFAULT
 
@@ -128,16 +203,28 @@ void function EarnMeterMP_PlayerLifeThink( entity player )
 			PlayerEarnMeter_SetMode( player, desiredEarnMeterMode )
 			if ( lastEarnMeterMode == eEarnMeterMode.DEFAULT ) // Set these here in case the player changed boost during the match (e.g. in dropship)
 			{
-				pilotReward = PlayerEarnMeter_GetReward( player ) 
-				pilotRewardFrac = PlayerEarnMeter_GetRewardFrac( player )
+				string burncardRef = GetSelectedBurnCardRef( player )
+				EarnMeterMP_SetBoostByRef( player, burncardRef )
+				EarnObject earnobject = PlayerEarnMeter_GetReward( player )
+				if ( earnobject.ref != "" )
+					playerLifetimeReward.pilotRewardRef = earnobject.ref
+				playerLifetimeReward.pilotRewardFrac = PlayerEarnMeter_GetRewardFrac( player )
 			}
 
 			if ( desiredEarnMeterMode == eEarnMeterMode.DEFAULT ) // Only occurs when auto titan dies. Resets reward progress and reverts it back to boost.
-				EarnMeterMP_ReplaceReward( player, pilotReward, pilotRewardFrac )
+			{
+				if ( playerLifetimeReward.pilotRewardRef != "" )
+					EarnMeterMP_ReplaceReward( player, EarnObject_GetByRef( playerLifetimeReward.pilotRewardRef ), playerLifetimeReward.pilotRewardFrac )
+				PlayerEarnMeter_EnableGoal( player )
+			}
+			else if ( desiredEarnMeterMode == eEarnMeterMode.PET )
+			{
+				PlayerEarnMeter_Reset( player )
+			}
 			else if ( desiredEarnMeterMode == eEarnMeterMode.CORE ) // Replace the pilot's earn meter reward with smoke when they enter their titan.
 			{
 				EarnMeterMP_ReplaceReward( player, EarnObject_GetByRef( "core_electric_smoke" ), CORE_SMOKE_FRAC )
-				if( SoulTitanCore_GetNextAvailableTime( player.GetTitanSoul() ) >= CORE_SMOKE_FRAC )
+				if ( IsValid( soul ) && SoulTitanCore_GetNextAvailableTime( soul ) >= CORE_SMOKE_FRAC )
 					PlayerEarnMeter_SetRewardUsed( player )
 			}
 			else if ( desiredEarnMeterMode == eEarnMeterMode.CORE_ACTIVE ) // Enables smoke after core use (doesn't show up during active, so looks fine)
@@ -148,26 +235,39 @@ void function EarnMeterMP_PlayerLifeThink( entity player )
 
 		if ( lastEarnMeterMode == eEarnMeterMode.DEFAULT )
 		{
-			if ( PlayerEarnMeter_GetOwnedFrac( player ) < 1.0 )
-				PlayerEarnMeter_DisableGoal( player )
-			else if ( player.GetPlayerNetInt( "goalState" ) != eRewardState.UNAVAILABLE )
+			if ( file.passiveMeterGainEnabled && Time() - file.playerLastPassiveGainTime[ player ] >= EARNMETER_GAIN_INTERVAL )
 			{
-				// if goal is enabled then the client will show "titan ready" alerts even if it isn't
-				// the problem is that if the goal isn't available when we fill the earnmeter, then it won't make it available
-				// so unfortunately we have to do this manually
-				player.SetPlayerNetInt( "goalState", eRewardState.AVAILABLE )
-				PlayerEarnMeter_RefreshGoal( player )
-			}
-
-			if ( Time() - lastPassiveGainTime > 4.0 && file.passiveMeterGainEnabled ) // this might be 5.0
-			{
-				lastPassiveGainTime = Time()
-				PlayerEarnMeter_AddOwnedFrac( player, 0.01 )
+				PlayerEarnMeter_AddOwnedFrac( player, EARNMETER_GAIN_FRAC )
+				file.playerLastPassiveGainTime[ player ] = Time()
 			}
 		}
 
 		WaitFrame()
 	}
+}
+
+void function TryTitanSoonAnnouncement( entity player )
+{
+	if ( !IsValid( player ) )
+		return
+
+	if ( ShouldDoTitanSoonAnnouncement( player ) )
+		PlayFactionDialogueToPlayer( "mp_titanSoon", player )
+}
+
+bool function ShouldDoTitanSoonAnnouncement( entity player )
+{
+	if (
+		EarnMeterMP_IsTitanEarnGametype() &&
+		PlayerEarnMeter_GetOwnedFrac( player ) >= 0.8 &&
+		!IsTitanAvailable( player ) &&
+		!player.IsTitan() &&
+		!IsValid( player.GetPetTitan() ) &&
+		GetGameState() == eGameState.Playing
+	)
+		return true
+
+	return false
 }
 
 void function EarnMeterMP_BoostEarned( entity player )
@@ -182,7 +282,8 @@ void function EarnMeterMP_BoostEarned( entity player )
 	while ( burncard.ref == "burnmeter_random_foil" )
 		burncard = BurnReward_GetRandom()
 
-	for ( int i = 0; i < BurnMeter_GetLimitedRewardCount( player, burncard.ref ); i++ )
+	int rewardCount = BurnMeter_GetLimitedRewardCount( player, burncard.ref )
+	for ( int i = 0; i < rewardCount; i++ )
 		BurnMeter_GiveRewardDirect( player, burncard.ref )
 
 	PlayerEarnMeter_DisableReward( player )
@@ -192,18 +293,15 @@ void function EarnMeterMP_TitanEarned( entity player )
 {
 	if ( EarnMeterMP_IsTitanEarnGametype() )
 	{
-		SetTitanAvailable( player )
-		//Remote_CallFunction_Replay( player, "ServerCallback_TitanReadyMessage" ) // broken for some reason
+		if ( !player.IsTitan() && !IsValid( player.GetPetTitan() ) && !IsTitanAvailable( player ) )
+		{
+			SetTitanAvailable( player )
+			Remote_CallFunction_Replay( player, "ServerCallback_TitanReadyMessage" )
+		}
 	}
 	else
 	{
-		float oldRewardFrac = PlayerEarnMeter_GetRewardFrac( player )
-		PlayerEarnMeter_Reset( player )
-		PlayerEarnMeter_SetRewardFrac( player, oldRewardFrac )
-		PlayerEarnMeter_EnableReward( player )
-
-		if ( PlayerEarnMeter_GetRewardFrac( player ) != 0 )
-			PlayerEarnMeter_EnableReward( player )
+		SetupPlayerEarnMeter( player )
 	}
 }
 
@@ -219,10 +317,10 @@ void function EarnMeterMP_SetBoostByRef( entity player, string boostRef )
 		PlayerEarnMeter_EnableReward( player )
 	}
 
+	PlayerEarnMeter_EnableGoal( player )
 	if ( EarnMeterMP_IsTitanEarnGametype() )
 	{
 		PlayerEarnMeter_SetGoal( player, EarnObject_GetByRef( GetTitanLoadoutForPlayer( player ).titanClass ) )
-		PlayerEarnMeter_EnableGoal( player ) // prevents goalstate from being set incorrectly
 	}
 	else
 		PlayerEarnMeter_SetGoal( player, earnobject )

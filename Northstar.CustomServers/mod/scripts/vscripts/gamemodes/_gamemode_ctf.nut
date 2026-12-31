@@ -55,17 +55,22 @@ void function CaptureTheFlag_Init()
 	level.teamFlags <- {}
 	
 	// setup score event earnmeter values
-	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.05, 0.20 )
-	ScoreEvent_SetEarnMeterValues( "Headshot", 0.0, 0.02 )
-	ScoreEvent_SetEarnMeterValues( "FirstStrike", 0.0, 0.05 )
-	ScoreEvent_SetEarnMeterValues( "KillTitan", 0.0, 0.25 )
-	ScoreEvent_SetEarnMeterValues( "PilotBatteryStolen", 0.0, 0.35 )
+	ScoreEvent_SetupEarnMeterValuesForMixedModes()
+	CTFScoreEventSetUp()
+}
+
+void function CTFScoreEventSetUp()
+{
+	// override settings
+	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.10, 0.10 )
+	ScoreEvent_SetEarnMeterValues( "EliminatePilot", 0.10, 0.10 )
 	
-	ScoreEvent_SetEarnMeterValues( "FlagCarrierKill", 0.0, 0.20 )
-	ScoreEvent_SetEarnMeterValues( "FlagTaken", 0.0, 0.10 )
-	ScoreEvent_SetEarnMeterValues( "FlagCapture", 0.0, 0.30 )
-	ScoreEvent_SetEarnMeterValues( "FlagCaptureAssist", 0.0, 0.20 )
-	ScoreEvent_SetEarnMeterValues( "FlagReturn", 0.0, 0.20 )
+	// ctf specific
+	ScoreEvent_SetEarnMeterValues( "FlagCarrierKill", 0.1, 0.1, 0.5 )
+	ScoreEvent_SetEarnMeterValues( "FlagTaken", 0.1, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "FlagCapture", 0.15, 0.15 )
+	ScoreEvent_SetEarnMeterValues( "FlagCaptureAssist", 0.1, 0.1, 0.5 )
+	ScoreEvent_SetEarnMeterValues( "FlagReturn", 0.1, 0.1 )
 }
 
 void function RateSpawnpoints_CTF( int checkClass, array<entity> spawnpoints, int team, entity player ) 
@@ -128,22 +133,25 @@ void function OnPlayerKilled( entity victim, entity attacker, var damageInfo )
 void function CreateFlags()
 {	
 	if ( IsValid( file.imcFlagSpawn ) )
-	{
 		file.imcFlagSpawn.Destroy()
+	if ( IsValid( file.imcFlag ) )
 		file.imcFlag.Destroy()
+	if ( IsValid( file.imcFlagReturnTrigger ) )
 		file.imcFlagReturnTrigger.Destroy()
 		
+	if ( IsValid( file.militiaFlagSpawn ) )
 		file.militiaFlagSpawn.Destroy()
+	if ( IsValid( file.militiaFlag ) )
 		file.militiaFlag.Destroy()
+	if ( IsValid( file.militiaFlagReturnTrigger ) )
 		file.militiaFlagReturnTrigger.Destroy()
-	}
 
 	foreach ( entity spawn in GetEntArrayByClass_Expensive( "info_spawnpoint_flag" ) )
 	{
 		// on some maps flags are on the opposite side from what they should be
 		// likely this is because respawn uses distance checks from spawns to check this in official
 		// but i don't like doing that so just using a list of maps to swap them on lol
-		bool switchedSides = HasSwitchedSides() == 1
+		bool switchedSides = IsSwitchSidesBased() && HasSwitchedSides() == 1
 
 		// i dont know why this works and whatever we had before didn't, but yeah
 		bool shouldSwap = switchedSides 
@@ -226,17 +234,18 @@ void function RemoveFlags()
 {
 	// destroy all the flag related things
 	if ( IsValid( file.imcFlagSpawn ) )
-	{
 		file.imcFlagSpawn.Destroy()
+	if ( IsValid( file.imcFlag ) )
 		file.imcFlag.Destroy()
+	if ( IsValid( file.imcFlagReturnTrigger ) )
 		file.imcFlagReturnTrigger.Destroy()
-	}
+		
 	if ( IsValid( file.militiaFlagSpawn ) )
-	{
 		file.militiaFlagSpawn.Destroy()
+	if ( IsValid( file.militiaFlag ) )
 		file.militiaFlag.Destroy()
+	if ( IsValid( file.militiaFlagReturnTrigger ) )
 		file.militiaFlagReturnTrigger.Destroy()
-	}
 
 	// unsure if this is needed, since the flags are destroyed? idk
 	SetFlagStateForTeam( TEAM_MILITIA, eFlagState.None )
@@ -248,6 +257,7 @@ void function TrackFlagReturnTrigger( entity flag, entity returnTrigger )
 	// this is a bit of a hack, it seems parenting the return trigger to the flag actually sets the pickup radius of the flag to be the same as the trigger
 	// this isn't wanted since only pickups should use that additional radius
 	flag.EndSignal( "OnDestroy" )
+	returnTrigger.EndSignal( "OnDestroy" )
 		
 	while ( true )
 	{
@@ -513,13 +523,18 @@ void function OnPlayerEntersFlagReturnTrigger( entity trigger, entity player )
 
 void function OnPlayerExitsFlagReturnTrigger( entity trigger, entity player )
 {
+	if ( !IsValid( player ) )
+		return
+
+	StopSoundOnEntity( player, "UI_CTF_1P_FlagReturnMeter" ) // always stop return meter sound on exit
+
 	entity flag
 	if ( trigger.GetTeam() == TEAM_IMC )
 		flag = file.imcFlag
 	else
 		flag = file.militiaFlag
 
-	if ( !IsValid( flag ) || !IsValid( player ) )
+	if ( !IsValid( flag ) )
 		return
 		
 	if ( !player.IsPlayer() || player.IsTitan() || player.GetTeam() != flag.GetTeam() || IsFlagHome( flag ) || flag.GetParent() != null )

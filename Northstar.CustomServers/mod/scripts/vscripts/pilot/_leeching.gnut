@@ -87,6 +87,8 @@ void function Leeching_Init()
 	physbox.classname 	= "func_physbox"
 	physbox.DoLeech 	= Leech_FuncPhysbox
 	file.leechFuncs[physbox.classname] <- physbox
+
+	AddCallback_EntityChangedTeam( "player", OnPlayerChangeTeam )
 }
 
 void function EnableLeeching( entity self )
@@ -491,3 +493,12 @@ void function LeechAbortGeneric( entity self, entity leecher )
 }
 
 // --- END CLASS SPECIFIC LEECH FUNCTIONS ---
+
+void function OnPlayerChangeTeam( entity player )
+{
+	foreach ( entity ent in GetLeechedEnts( player ) )
+	{
+		if ( IsAlive( ent ) && ent.IsNPC() )
+			ent.Die()
+	}
+}

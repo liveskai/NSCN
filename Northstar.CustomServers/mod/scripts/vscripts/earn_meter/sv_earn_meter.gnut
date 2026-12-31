@@ -39,6 +39,12 @@ global function SharedEarnMeter_AddEarnedAndOwned
 global function PlayerEarnMeter_SetEnabled
 global function PlayerEarnMeter_Enabled
 
+// when client display a 99% frac, server actually has "0.989999"
+// this fixes earnmeter displays as 99% but player can't earn goal
+const float ACTUAL_MAX_EARN_FRAC = 0.998
+const float FILL_ANIM_DURATION = 0.7 // always keep the same as cl_earn_meter.gnut
+const float EARNMETER_DECAY_TICK = 0.1
+
 global struct EarnMeterThresholdEarnedStruct
 {
 	float threshold
@@ -55,6 +61,7 @@ struct
 	float earn_meter_pilot_multiplier
 	int earn_meter_pilot_overdrive // ePilotOverdrive
 	bool earnMeterEnabled = true
+	table<entity, float> playerLastGainTime
 } file
 
 void function Sv_EarnMeter_Init()
@@ -62,13 +69,18 @@ void function Sv_EarnMeter_Init()
 	if ( !EARNMETER_ENABLED )
 		return
 
-	RegisterSignal( "EarnMeterDecayThink" )
-
 	SetCallback_EarnMeterGoalEarned( DummyGoalEarnedCallback )
 	SetCallback_EarnMeterRewardEarned( DummyRewardEarnedCallback )
 
 	file.earn_meter_pilot_multiplier = PlayerEarnMeter_GetPilotMultiplier()
 	file.earn_meter_pilot_overdrive = PlayerEarnMeter_GetPilotOverdriveEnum()
+
+	#if MP
+	AddCallback_OnClientDisconnected( EarnMeter_OnClientDisconnected )
+	AddCallback_OnPlayerRespawned( EarnMeter_OnPlayerRespawned )
+	RegisterSignal( "EarnMeterDecayThink" )
+	RegisterSignal( "OverDriveClearOnDeath" )
+	#endif
 }
 
 float function PlayerEarnMeter_GetPilotMultiplier()
@@ -206,13 +218,12 @@ void function PlayerEarnMeter_AddEarnedAndOwned( entity player, float addOverdri
 	float multipliedOwnedValue = addOwnedValue * file.earn_meter_pilot_multiplier
 	float newOwnedValue = min( startingOwnedValue + multipliedOwnedValue, 1.0 )
 	PlayerEarnMeter_SetOwnedFrac( player, min( newOwnedValue, 1.0 ) )
+	if ( addOwnedValue > 0.0 )
+		file.playerLastGainTime[ player ] <- Time()
 
 	float multipliedOverdriveValue = addOverdriveValue * file.earn_meter_pilot_multiplier
 	float newOverdriveValue = max( min( newOwnedValue + startingOverdriveDiff + multipliedOverdriveValue, 1.0 ), 0.0 )
 	PlayerEarnMeter_SetEarnedFrac( player, newOverdriveValue )
-
-	if ( newOverdriveValue > startingOverdriveValue )
-		thread EarnMeterDecayThink( player )
 
 	foreach( thresholdStruct in file.thresholdEarnedCallbacks  )
 	{
@@ -222,7 +233,7 @@ void function PlayerEarnMeter_AddEarnedAndOwned( entity player, float addOverdri
 		if ( startingOverdriveValue >= thresholdStruct.threshold ) //This isn't the first time we're past the threshold, don't run the function
 			continue
 
-		if ( newOwnedValue == 1.0 && thresholdStruct.triggerFunctionOnFullEarnMeter == false ) //We've earned enough earn meter to just fill out the bar, we should just run whatever functionality
+		if ( newOwnedValue >= ACTUAL_MAX_EARN_FRAC && thresholdStruct.triggerFunctionOnFullEarnMeter == false ) //We've earned enough earn meter to just fill out the bar, we should just run whatever functionality
 			continue
 
 		thresholdStruct.thresholdEarnedCallback( player )
@@ -243,12 +254,23 @@ void function PlayerEarnMeter_AddEarnedAndOwned( entity player, float addOverdri
 	}
 
 	// If we earned our goal
-	if ( (startingOverdriveValue < 1.0 && newOverdriveValue >= 1.0) || (startingOwnedValue < 1.0 && newOwnedValue >= 1.0) )
+	if ( PlayerEarnMeter_IsGoalEnabled( player ) )
 	{
-		if ( newOwnedValue < 1.0 ) // if the owned portion isn't already maxed out, do so
-			PlayerEarnMeter_SetOwnedFrac( player, 1.0 )
+		if ( (startingOverdriveValue < ACTUAL_MAX_EARN_FRAC && newOverdriveValue >= ACTUAL_MAX_EARN_FRAC) || (startingOwnedValue < ACTUAL_MAX_EARN_FRAC && newOwnedValue >= ACTUAL_MAX_EARN_FRAC) )
+		{
+			if ( newOwnedValue < 1.0 ) // if the owned portion isn't already maxed out, do so
+				PlayerEarnMeter_SetOwnedFrac( player, 1.0 )
+			if ( newOverdriveValue < 1.0 )
+				PlayerEarnMeter_SetEarnedFrac( player, 1.0 )
 
-		PlayerEarnMeter_TryMakeGoalAvailable( player )
+			PlayerEarnMeter_TryMakeGoalAvailable( player )
+		}
+		#if MP
+		else if ( EarnMeterMP_IsTitanEarnGametype() && (startingOverdriveValue < 0.8 && newOverdriveValue >= 0.8) )
+		{
+			PlayFactionDialogueToPlayer( "mp_titanSoon", player )
+		}
+		#endif
 	}
 
 	//#if MP
@@ -296,8 +318,6 @@ void function PlayerEarnMeter_SoftReset( entity player )
 
 void function PlayerEarnMeter_Reset( entity player )
 {
-	player.Signal( "EarnMeterDecayThink" )
-
 	PlayerEarnMeter_SetEarnedFrac( player, 0.0 )
 	PlayerEarnMeter_SetOwnedFrac( player, 0.0 )
 	PlayerEarnMeter_SetRewardFrac( player, 0.0 )
@@ -308,51 +328,9 @@ void function PlayerEarnMeter_Reset( entity player )
 
 void function PlayerEarnMeter_Empty( entity player )
 {
-	player.Signal( "EarnMeterDecayThink" )
-
 	PlayerEarnMeter_SetEarnedFrac( player, 0.0 )
 	PlayerEarnMeter_SetOwnedFrac( player, 0.0 )
 	PlayerEarnMeter_SetRewardFrac( player, 0.0 )
-}
-
-void function EarnMeterDecayThink( entity player )
-{
-	player.EndSignal( "OnDeath" )
-	player.Signal( "EarnMeterDecayThink" )
-	player.EndSignal( "EarnMeterDecayThink" )
-	thread OverDriveClearOnDeath( player )
-
-	if ( EarnMeter_DecayHold() < 0 )
-		return
-
-	wait EarnMeter_DecayHold()
-
-	float earnedValue = PlayerEarnMeter_GetEarnedFrac( player )
-	float ownedValue = PlayerEarnMeter_GetOwnedFrac( player )
-
-	// 10% over 20 seconds
-	float decayRate = 1.0 / 135.0
-
-	//float startTime = Time()
-	while ( earnedValue > ownedValue )
-	{
-		//float frameTime = Time() - startTime
-		//startTime = Time()
-
-		PlayerEarnMeter_AddEarnedFrac( player, -(decayRate * 0.25) )
-
-		wait 0.25
-
-		earnedValue = PlayerEarnMeter_GetEarnedFrac( player )
-		ownedValue = PlayerEarnMeter_GetOwnedFrac( player )
-	}
-}
-
-void function OverDriveClearOnDeath( entity player )
-{
-	player.EndSignal( "OnDestroy" )
-	player.WaitSignal( "OnDeath" )
-	PlayerEarnMeter_SetEarnedFrac( player, PlayerEarnMeter_GetOwnedFrac( player ) )
 }
 
 bool function PlayerEarnMeter_TryMakeGoalAvailable( entity player )
@@ -475,8 +453,14 @@ void function JFS_PlayerEarnMeter_CoreRewardUpdate( entity titan, float starting
 
 void function GiveOffhandElectricSmoke( entity titan )
 {
+	if ( !IsValid( titan ) || titan.IsMarkedForDeletion() )
+		return
+
 	entity soul = titan.GetTitanSoul()
-	bool hasAntiRodeoKit = IsValid( soul ) && SoulHasPassive( soul, ePassives.PAS_ANTI_RODEO )
+	if ( !IsValid( soul ) )
+		return
+
+	bool hasAntiRodeoKit = SoulHasPassive( soul, ePassives.PAS_ANTI_RODEO )
 	if ( titan.GetOffhandWeapon( OFFHAND_INVENTORY ) != null )
 	{
 		entity weapon = titan.GetOffhandWeapon( OFFHAND_INVENTORY )
@@ -489,13 +473,15 @@ void function GiveOffhandElectricSmoke( entity titan )
 	{
 		titan.GiveOffhandWeapon( CORE_SMOKE_WEAPON, OFFHAND_INVENTORY )
 		entity weapon = titan.GetOffhandWeapon( OFFHAND_INVENTORY )
+		if ( !IsValid( weapon ) )
+			return
+
 		if ( hasAntiRodeoKit )
 		{
 			weapon.SetWeaponPrimaryAmmoCount( weapon.GetWeaponPrimaryAmmoCount() + 1 )
 		}
 		if ( soul.GetTitanSoulNetInt( "upgradeCount" ) >= 2 && SoulHasPassive( soul, ePassives.PAS_VANGUARD_CORE5 ) )
 		{
-			entity weapon = titan.GetOffhandWeapon( OFFHAND_INVENTORY )
 			array<string> mods = weapon.GetMods()
 			mods.append( "maelstrom" )
 			weapon.SetMods( mods )
@@ -512,3 +498,101 @@ bool function PlayerEarnMeter_Enabled()
 {
 	return file.earnMeterEnabled
 }
+
+#if MP
+void function EarnMeter_OnClientDisconnected( entity player )
+{
+	if ( player in file.playerLastGainTime )
+		delete file.playerLastGainTime[ player ]
+}
+
+void function EarnMeter_OnPlayerRespawned( entity player )
+{
+	file.playerLastGainTime[ player ] <- Time()
+	thread EarnMeterDecayThink( player )
+}
+
+void function EarnMeterDecayThink( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDeath" )
+	player.Signal( "EarnMeterDecayThink" )
+	player.EndSignal( "EarnMeterDecayThink" )
+
+	thread OverDriveClearOnDeath( player )
+
+	if ( EarnMeter_DecayHold() < 0 )
+		return
+
+	float lastTickearnValue
+	float lastTickownValue
+	float decayPauseEndTime = -1
+	float lastDecayPauseStartValue = -1
+	while ( true )
+	{
+		lastTickearnValue = PlayerEarnMeter_GetEarnedFrac( player )
+		lastTickownValue = PlayerEarnMeter_GetOwnedFrac( player )
+
+		wait EARNMETER_DECAY_TICK
+
+		entity titan = GetTitanFromPlayer( player )
+		if ( IsValid( titan ) )
+			continue
+
+		if ( !( player in file.playerLastGainTime ) )
+			file.playerLastGainTime[ player ] <- Time()
+
+		float decayHoldEndTime = file.playerLastGainTime[ player ] + EarnMeter_DecayHold() + EARNMETER_DECAY_TICK
+		if ( Time() < decayHoldEndTime )
+			continue
+
+		float earnValue = PlayerEarnMeter_GetEarnedFrac( player )
+		float ownValue = PlayerEarnMeter_GetOwnedFrac( player )
+
+		// pause decay during the client fill animation
+		float earnValueIncrement = earnValue - lastTickearnValue
+		if ( earnValueIncrement > 0 )
+		{
+			if ( earnValue > lastDecayPauseStartValue )
+			{
+				float expectedPause = 0.25 + ( earnValueIncrement + ( 0.25 / FILL_ANIM_DURATION ) ) * FILL_ANIM_DURATION
+				float decayPause = min( expectedPause, FILL_ANIM_DURATION ) + EARNMETER_DECAY_TICK
+				lastDecayPauseStartValue = earnValue
+				if ( decayPauseEndTime == -1 )
+					decayPauseEndTime = Time() + decayPause
+				else
+					decayPauseEndTime = decayPauseEndTime + decayPause
+			}
+		}
+		if ( Time() < decayPauseEndTime )
+			continue
+		else
+		{
+			lastDecayPauseStartValue = -1
+			decayPauseEndTime = -1
+		}
+
+		if ( earnValue > ownValue )
+		{
+			// 10% over 20 seconds
+			float decayRate = ( 1.0 / 135.0 ) * EARNMETER_DECAY_TICK
+			float diff = earnValue - ownValue
+			decayRate = min( decayRate, diff )
+			PlayerEarnMeter_AddEarnedFrac( player, -decayRate )
+		}
+	}
+}
+
+void function OverDriveClearOnDeath( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+	player.Signal( "OverDriveClearOnDeath" )
+	player.EndSignal( "OverDriveClearOnDeath" )
+	player.WaitSignal( "OnDeath" )
+
+	float earnValue = PlayerEarnMeter_GetEarnedFrac( player )
+	float ownValue = PlayerEarnMeter_GetOwnedFrac( player )
+	if ( earnValue > ownValue )
+		PlayerEarnMeter_SoftReset( player )
+}
+#endif

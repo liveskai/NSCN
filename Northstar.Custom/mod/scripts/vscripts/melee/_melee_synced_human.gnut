@@ -6,7 +6,27 @@ global function MeleeSyncedServer_Init
 void function MeleeSyncedServer_Init()
 {
 	RegisterSignal( "NpcDealsExecutionDamage" )
+	#if MP
+		AddCallback_OnPlayerKilled( OnExecutionTargetKilled )
+		AddCallback_OnNPCKilled( OnExecutionTargetKilled )
+	#endif
 }
+
+#if MP
+void function OnExecutionTargetKilled( entity victim, entity attacker, var damageInfo )
+{
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() )
+		return
+
+	if ( DamageInfo_GetDamageSourceIdentifier( damageInfo ) != eDamageSourceId.human_execution )
+		return
+
+	if ( IsValid( victim ) )
+		AddPlayerScore( attacker, "Execution", victim )
+	else
+		AddPlayerScore( attacker, "Execution" )
+}
+#endif
 
 bool function MeleeThread_PilotVsEnemy( SyncedMelee action, entity attacker, entity target )
 {

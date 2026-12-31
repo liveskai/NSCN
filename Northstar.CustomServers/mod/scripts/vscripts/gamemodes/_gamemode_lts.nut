@@ -12,6 +12,9 @@ struct {
 	table< entity, int > pilotstreak
 } file
 
+// vanilla behavior: add 6s sonar for all players, not resetting their highlight life-long
+const float LTS_THIRTY_SECONDS_SONAR_DURATION = 6.0
+
 void function GamemodeLts_Init()
 {
 	// gamemode settings
@@ -27,8 +30,8 @@ void function GamemodeLts_Init()
 	SetLoadoutGracePeriodEnabled( false )
 	FlagSet( "ForceStartSpawn" )
 
-	AddCallback_OnPilotBecomesTitan( RefreshThirtySecondWallhackHighlight )
-	AddCallback_OnTitanBecomesPilot( RefreshThirtySecondWallhackHighlight )
+	AddCallback_OnPlayerKilled( LTS_OnPlayerOrNPCKilled )
+	AddCallback_OnNPCKilled( LTS_OnPlayerOrNPCKilled )
 	
 	SetTimeoutWinnerDecisionFunc( CheckTitanHealthForDraw )
 	TrackTitanDamageInPlayerGameStat( PGS_ASSAULT_SCORE )
@@ -82,30 +85,104 @@ void function WaitForThirtySecondsLeftThreaded()
 	
 	// wait until 30sec left 
 	wait ( endTime - 30 ) - Time()
-	PlayMusicToAll( eMusicPieceID.LEVEL_LAST_MINUTE )
+	CreateTeamMusicEvent( TEAM_IMC, eMusicPieceID.LEVEL_LAST_MINUTE, Time() )
+	CreateTeamMusicEvent( TEAM_MILITIA, eMusicPieceID.LEVEL_LAST_MINUTE, Time() )
+	foreach ( entity player in GetPlayerArray() )
+		PlayCurrentTeamMusicEventsOnPlayer( player )
 	
 	foreach ( entity player in GetPlayerArray() )
 	{	
 		// warn there's 30 seconds left
 		Remote_CallFunction_NonReplay( player, "ServerCallback_LTSThirtySecondWarning" )
-		
-		// do initial highlight
-		RefreshThirtySecondWallhackHighlight( player, null )
+	}
+
+	// vanilla behavior: add 6s sonar for all players, not resetting their highlight life-long
+	ThirtySecondWallhackHighlight()
+}
+
+// vanilla behavior: add 6s sonar for all players, not resetting their highlight life-long
+void function ThirtySecondWallhackHighlight()
+{
+	foreach ( entity player in GetPlayerArray() )
+	{
+		thread TitanSonarThink( player )
 	}
 }
 
-void function RefreshThirtySecondWallhackHighlight( entity player, entity titan )
+void function TitanSonarThink( entity player )
 {
-	if ( !IsValid( player ) )
+	player.EndSignal( "OnDestroy" )
+
+	entity titan = GetTitanFromPlayer( player )
+	if ( !IsValid( titan ) )
 		return
 
-	if ( TimeSpentInCurrentState() < expect float ( GetServerVar( "roundEndTime" ) ) - 30.0 )
-		return
-		
-	Highlight_SetEnemyHighlight( player, "enemy_sonar" ) // i think this needs a different effect, this works for now tho
-		
-	if ( IsValid( player.GetPetTitan() ) )
-		Highlight_SetEnemyHighlight( player.GetPetTitan(), "enemy_sonar" )
+	int sonarTeam = GetOtherTeam( player.GetTeam() )
+	// start sonar
+	SonarStart( titan, titan.GetOrigin(), sonarTeam, titan )
+	IncrementSonarPerTeam( sonarTeam )
+
+	OnThreadEnd
+	(
+		function() : ( player, sonarTeam ) // we can't pass the titan here, it will remain initial value
+		{
+			DecrementSonarPerTeam( sonarTeam )
+			if ( IsValid( player ) )
+			{
+				entity titan = GetTitanFromPlayer( player )
+				if ( IsValid( titan ) )
+				{
+					SonarEnd( titan, sonarTeam )
+				}
+			}
+		}
+	)
+
+	float endTime = Time() + LTS_THIRTY_SECONDS_SONAR_DURATION
+	// keep updating titan sonar on transferring
+	entity titanLastTick = GetTitanFromPlayer( player )
+	while ( Time() < endTime )
+	{
+		WaitFrame()
+
+		titan = GetTitanFromPlayer( player )
+		if ( !IsValid( titan ) )
+			return
+
+		if ( titan != titanLastTick ) // player has transferred between pilot and titan
+		{
+			if ( IsValid( titanLastTick ) && titanLastTick.IsPlayer() )
+				SonarEnd( titanLastTick, sonarTeam )
+
+			// start sonar on new titan
+			SonarStart( titan, titan.GetOrigin(), sonarTeam, titan )
+		}
+
+		titanLastTick = titan
+	}
+}
+
+void function LTS_OnPlayerOrNPCKilled( entity victim, entity attacker, var damageInfo )
+{
+	if ( IsValid( victim ) && victim.IsTitan() )
+	{
+		array<entity> allies = GetPlayerArrayOfTeam_Alive( victim.GetTeam() )
+		int teamTitanCount
+		entity latestCheckedPlayer
+		foreach ( entity player in allies )
+		{
+			if ( PlayerHasTitan( player ) )
+			{
+				teamTitanCount += 1
+				latestCheckedPlayer = player
+			}
+		}
+		if ( teamTitanCount == 1 )
+		{
+			if ( IsValid( latestCheckedPlayer ) )
+				PlayFactionDialogueToPlayer( "lts_playerLastTitanOnTeam", latestCheckedPlayer )
+		}
+	}
 }
 
 int function CheckTitanHealthForDraw()
@@ -125,13 +202,15 @@ int function CheckTitanHealthForDraw()
 		{
 			// doomed is counted as 0 health
 			militiaHealth += isDoomed ? 0.0 : GetHealthFrac( titan )
-			militiaTitans++
+			if ( !( "noLongerCountsForLTS" in titan.s ) ) // in sh_titan.gnut. nuke titan doesn't count as lts scoring
+				militiaTitans++
 		}
 		else
 		{
 			// doomed is counted as 0 health in this
 			imcHealth += isDoomed ? 0.0 : GetHealthFrac( titan )
-			imcTitans++
+			if ( !( "noLongerCountsForLTS" in titan.s ) ) // in sh_titan.gnut. nuke titan doesn't count as lts scoring
+				imcTitans++
 		}
 	}
 	

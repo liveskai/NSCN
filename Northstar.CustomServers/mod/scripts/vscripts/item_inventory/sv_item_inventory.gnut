@@ -19,8 +19,11 @@ struct
 void function Sv_ItemInventory_Init()
 {
 	AddCallback_OnClientConnected( Sv_ItemInventory_OnClientConnected )
+	AddCallback_OnClientDisconnected( Sv_ItemInventory_OnClientDisconnected )
 	AddCallback_OnPlayerGetsNewPilotLoadout( Sv_ItemInventory_OnPlayerGetsNewPilotLoadout )
 	AddCallback_GameStateEnter( eGameState.Prematch, PrematchClearInventory )
+
+	RegisterSignal( "OnGiveInventoryItem" )
 }
 
 void function Sv_ItemInventory_OnClientConnected( entity player )
@@ -28,11 +31,17 @@ void function Sv_ItemInventory_OnClientConnected( entity player )
 	file.playerInventoryStacks[ player ] <- []
 }
 
+void function Sv_ItemInventory_OnClientDisconnected( entity player )
+{
+	if ( player in file.playerInventoryStacks )
+		delete file.playerInventoryStacks[ player ]
+}
+
 void function PrematchClearInventory() // vanilla behavior
 {
 	foreach( entity player in GetPlayerArray() )
 	{
-		thread PlayerInventory_TakeAllInventoryItems( player )
+		PlayerInventory_TakeAllInventoryItems( player )
 	}
 }
 
@@ -48,7 +57,7 @@ void function Sv_ItemInventory_OnPlayerGetsNewPilotLoadout( entity player, Pilot
 
 	if (playerInventoryStack.len() > 0) {
 		InventoryItem topInventoryItem = playerInventoryStack[playerInventoryStack.len() - 1]
-		thread PlayerInventory_GiveInventoryItem(player, topInventoryItem)
+		PlayerInventory_GiveInventoryItem( player, topInventoryItem, true )
 	}
 
 	return
@@ -91,26 +100,56 @@ int function PlayerInventory_CountBurnRef( entity player, string burnRef )
 	return count
 }
 
-void function PlayerInventory_TakeInventoryItem( entity player )
+void function PlayerInventory_TakeInventoryItem( entity player, bool ignoreWait = false )
 {
-	player.EndSignal( "OnDestroy" )
-	entity preexistingWeapon = player.GetOffhandWeapon( OFFHAND_INVENTORY )
-
-	if( !IsValid( preexistingWeapon ) )
+	if ( !IsValid( player ) )
 		return
-	preexistingWeapon.EndSignal( "OnDestroy" )
-	if( preexistingWeapon.GetWeaponClassName() == "mp_ability_burncardweapon" )
+
+	entity preExistingWeapon = player.GetOffhandWeapon( OFFHAND_INVENTORY )
+
+	if ( !IsValid( preExistingWeapon ) )
+		return
+
+	if ( !ignoreWait )
 	{
-		var fireTime = preexistingWeapon.GetWeaponInfoFileKeyField( "fire_anim_rate" )
-		if( fireTime )
-			wait fireTime
+		player.EndSignal( "OnDestroy" )
+		preExistingWeapon.EndSignal( "OnDestroy" )
+		waitthread WaitForInventoryWeaponFireEnd( player, preExistingWeapon )
 	}
-	player.TakeWeaponNow( preexistingWeapon.GetWeaponClassName() )
+
+	if ( IsValid( player ) && IsValid( preExistingWeapon ) )
+		player.TakeWeaponNow( preExistingWeapon.GetWeaponClassName() )
 }
 
-void function PlayerInventory_GiveInventoryItem( entity player, InventoryItem inventoryItem )
+void function WaitForInventoryWeaponFireEnd( entity player, entity weapon )
 {
 	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDeath" )
+	weapon.EndSignal( "OnDestroy" )
+
+	var fireMode = weapon.GetWeaponInfoFileKeyField( "fire_mode" )
+	bool isOffhandInstant = fireMode == "offhand_instant"
+
+	if ( isOffhandInstant )
+		WaitFrame()
+	else
+	{
+		while ( player.GetActiveWeapon() == weapon )
+			WaitFrame()
+	}
+}
+
+void function PlayerInventory_GiveInventoryItem( entity player, InventoryItem inventoryItem, bool ignoreWait = false )
+{
+	if ( !IsValid( player ) )
+		return
+
+	player.Signal( "OnGiveInventoryItem" )
+	if ( !ignoreWait )
+	{
+		player.EndSignal( "OnDestroy" )
+		player.EndSignal( "OnGiveInventoryItem" )
+	}
 
 	array<string> mods = []
 
@@ -121,12 +160,22 @@ void function PlayerInventory_GiveInventoryItem( entity player, InventoryItem in
 	}
 
 	// ensure inventory slot isn't full to avoid crash
-	waitthread PlayerInventory_TakeInventoryItem( player )
+	if ( !ignoreWait )
+		waitthread PlayerInventory_TakeInventoryItem( player )
+	else
+		PlayerInventory_TakeInventoryItem( player, true )
+
 	entity preexistingWeapon = player.GetOffhandWeapon( OFFHAND_INVENTORY ) // defensive fix
 	if( IsValid( preexistingWeapon ) )
 		player.TakeWeaponNow( preexistingWeapon.GetWeaponClassName() )
 
 	player.GiveOffhandWeapon( inventoryItem.weaponRef, OFFHAND_INVENTORY, mods )
+	if ( inventoryItem.itemType == eInventoryItemType.burnmeter )
+	{
+		entity weapon = player.GetOffhandWeapon( OFFHAND_INVENTORY )
+		if ( IsValid( weapon ) )
+			weapon.e.burnReward = inventoryItem.burnReward.ref
+	}
 }
 
 void function PlayerInventory_PushInventoryItem( entity player, InventoryItem inventoryItem )
@@ -140,7 +189,7 @@ void function PlayerInventory_PushInventoryItem( entity player, InventoryItem in
 	file.playerInventoryStacks[ player ].append(inventoryItem)
 	player.SetPlayerNetInt( "itemInventoryCount", file.playerInventoryStacks[ player ].len() )
 
-	thread PlayerInventory_GiveInventoryItem(player, inventoryItem)
+	PlayerInventory_GiveInventoryItem( player, inventoryItem, true )
 }
 
 void function PlayerInventory_PushInventoryItemByBurnRef( entity player, string burnRef )
@@ -168,7 +217,7 @@ void function PlayerInventory_PopInventoryItem( entity player )
 			InventoryItem nextInventoryItem = playerInventoryStack[playerInventoryStack.len() - 1]
 			thread PlayerInventory_GiveInventoryItem( player, nextInventoryItem )
 		} else {
-			waitthread PlayerInventory_TakeInventoryItem( player )
+			thread PlayerInventory_TakeInventoryItem( player )
 		}
 	}
 
@@ -180,14 +229,12 @@ void function PlayerInventory_TakeAllInventoryItems( entity player )
 	if ( !IsValid( player ) )
 		return
 
-	player.EndSignal( "OnDestroy" )
-
 	if ( player in file.playerInventoryStacks )
 		file.playerInventoryStacks[ player ].clear()
 	else
 		file.playerInventoryStacks[ player ] <- []
 
-	waitthread PlayerInventory_TakeInventoryItem( player )
+	PlayerInventory_TakeInventoryItem( player, true )
 	player.SetPlayerNetInt( "itemInventoryCount", 0 )
 	return
 }

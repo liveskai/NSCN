@@ -12,15 +12,20 @@ void function GamemodeSpeedball_Init()
 	PrecacheModel( CTF_FLAG_BASE_MODEL )
 
 	// gamemode settings
+	FlagSet( "ForceStartSpawn" )
 	SetRoundBased( true )
+	SetSwitchSidesBased( true )
 	SetRespawnsEnabled( false )
 	SetShouldUseRoundWinningKillReplay( true )
+	EarnMeterMP_SetPassiveMeterGainEnabled( false )
 	Riff_ForceTitanAvailability( eTitanAvailability.Never )
 	Riff_ForceSetEliminationMode( eEliminationMode.Pilots )
 	ScoreEvent_SetupEarnMeterValuesForMixedModes()
+	SetUpSpeedBallScoreEvent()
 	SetupGenericFFAChallenge()
 	
 	AddSpawnCallbackEditorClass( "script_ref", "info_speedball_flag", CreateFlag )
+	AddCallback_OnClientConnected( OnClientConnected )
 	
 	AddCallback_GameStateEnter( eGameState.Prematch, CreateFlagIfNoFlagSpawnpoint )
 	AddCallback_GameStateEnter( eGameState.Playing, ResetFlag )
@@ -32,6 +37,55 @@ void function GamemodeSpeedball_Init()
 
 	ClassicMP_SetCustomIntro( ClassicMP_DefaultNoIntro_Setup, ClassicMP_DefaultNoIntro_GetLength() )
 	ClassicMP_ForceDisableEpilogue( true )
+}
+
+// livefire has stronger score events
+void function SetUpSpeedBallScoreEvent()
+{
+	// override settings
+	ScoreEvent_SetEarnMeterValues( "EliminatePilot", 0.20, 0.15 )
+}
+
+void function OnClientConnected( entity player )
+{
+	thread SpeedBallPlayerObjectiveThink( player )
+}
+
+const int OBJECTIVE_EMPTY = -1
+const int OBJECTIVE_KILL_CAP = 110 // #SPEEDBALL_OBJECTIVE_KILL_CAP
+const int OBJECTIVE_ENEMY_FLAG = 111 // #SPEEDBALL_OBJECTIVE_ENEMY_FLAG
+const int OBJECTIVE_FRIENDLY_FLAG = 112 // #SPEEDBALL_OBJECTIVE_FRIENDLY_FLAG
+const int OBJECTIVE_PLAYER_FLAG = 113 // #SPEEDBALL_OBJECTIVE_PLAYER_FLAG
+
+void function SpeedBallPlayerObjectiveThink( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+
+	while ( true )
+	{
+		int nextObjective = OBJECTIVE_KILL_CAP
+		if ( !IsAlive( player ) || GetGameState() != eGameState.Playing ) // don't show objective to dead player
+			nextObjective = OBJECTIVE_EMPTY
+		else
+		{
+			entity flagCarrier = GetGlobalNetEnt( "flagCarrier" )
+			if ( IsValid( flagCarrier ) ) // flag carrier stuffs
+			{
+				if ( flagCarrier == player )
+					nextObjective = OBJECTIVE_PLAYER_FLAG
+				else if ( flagCarrier.GetTeam() == player.GetTeam() )
+					nextObjective = OBJECTIVE_FRIENDLY_FLAG
+				else if ( flagCarrier != file.flag ) // file.flag will be neutral flagCarrier
+					nextObjective = OBJECTIVE_ENEMY_FLAG
+			}
+		}
+
+		int curObjective = player.GetPlayerNetInt( "gameInfoStatusText" )
+		if ( curObjective != nextObjective )
+			player.SetPlayerNetInt( "gameInfoStatusText", nextObjective )
+
+		WaitFrame()
+	}
 }
 
 void function CreateFlag( entity flagSpawn )
@@ -69,9 +123,18 @@ void function OnPlayerKilled( entity victim, entity attacker, var damageInfo )
 		DropFlag()
 		
 	if ( victim.IsPlayer() && GetGameState() == eGameState.Playing )
-		if ( GetPlayerArrayOfTeam_Alive( victim.GetTeam() ).len() == 1 )
+	{
+		array<entity> aliveTeam = GetPlayerArrayOfTeam_Alive( victim.GetTeam() )
+		if ( aliveTeam.len() == 1 )
+		{
+			entity lastAlive = aliveTeam[ 0 ]
 			foreach ( entity player in GetPlayerArray() )
-				Remote_CallFunction_NonReplay( player, "ServerCallback_SPEEDBALL_LastPlayer", player.GetTeam() != victim.GetTeam() )
+			{
+				if ( player.GetTeam() != victim.GetTeam() || player == lastAlive )
+					Remote_CallFunction_NonReplay( player, "ServerCallback_SPEEDBALL_LastPlayer", player.GetTeam() != victim.GetTeam() )
+			}
+		}
+	}
 }
 
 void function GiveFlag( entity player )

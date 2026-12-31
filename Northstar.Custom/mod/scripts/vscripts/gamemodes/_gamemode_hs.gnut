@@ -24,6 +24,7 @@ void function GamemodeHideAndSeek_Init()
 	ClassicMP_ForceDisableEpilogue( true )
 	
 	AddCallback_OnPlayerRespawned( SetupHideAndSeekPlayer )
+	AddCallback_OnPlayerGetsNewPilotLoadout( HideAndSeekPlayerLoadout )
 	AddCallback_OnPlayerKilled( TryNotifyLastPlayerAlive )
 	AddSpawnCallback( "info_intermission", SetIntermissionCam )
 	AddSpawnCallback( "info_spawnpoint_droppod_start", AddDroppodSpawn )
@@ -158,6 +159,22 @@ void function GlobalSeekerIntroThread()
 
 void function SetupHideAndSeekPlayer( entity player )
 {
+	Highlight_SetFriendlyHighlight( player, "sp_friendly_pilot" )
+
+	if ( player.GetTeam() == HIDEANDSEEK_TEAM_HIDER )
+	{
+		// set visibility flags if we're hiding, so seekers can't see us on intermission cam
+		if ( Time() - file.hidingStartTime < file.hidingTime )
+			player.kv.VisiblityFlags = ENTITY_VISIBLE_TO_FRIENDLY
+		
+		// remove red outline, ideally should work tm
+		Highlight_ClearEnemyHighlight( player )
+		thread PlayHintSoundsForHider( player )
+	}
+}
+
+void function HideAndSeekPlayerLoadout( entity player, PilotLoadoutDef p )
+{
 	foreach ( entity weapon in player.GetMainWeapons() )
 		player.TakeWeapon( weapon.GetWeaponClassName() )
 	
@@ -168,21 +185,11 @@ void function SetupHideAndSeekPlayer( entity player )
 	player.GiveWeapon( "mp_weapon_rocket_launcher" )
 	player.SetActiveWeaponByName( "mp_weapon_rocket_launcher" )
 
-	Highlight_SetFriendlyHighlight( player, "sp_friendly_pilot" )
-
 	if ( player.GetTeam() == HIDEANDSEEK_TEAM_HIDER )
 	{
 		entity melee = player.GetMeleeWeapon()
 		if ( IsValid( melee ) )
 			player.TakeWeapon( melee.GetWeaponClassName() )
-	
-		// set visibility flags if we're hiding, so seekers can't see us on intermission cam
-		if ( Time() - file.hidingStartTime < file.hidingTime )
-			player.kv.VisiblityFlags = ENTITY_VISIBLE_TO_FRIENDLY
-		
-		// remove red outline, ideally should work tm
-		Highlight_ClearEnemyHighlight( player )
-		thread PlayHintSoundsForHider( player )
 	}
 	else
 		player.TakeWeapon( "mp_weapon_grenade_sonar" ) // seekers should not have pulse blade

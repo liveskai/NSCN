@@ -4,7 +4,7 @@ global function GamemodeAITdm_Init
 // these are now default settings
 const int SQUADS_PER_TEAM = 4
 
-const int REAPERS_PER_TEAM = 2
+const int REAPERS_PER_TEAM = 3 // vanilla has 3 reapers
 
 const int LEVEL_SPECTRES = 125
 const int LEVEL_STALKERS = 380
@@ -44,13 +44,13 @@ void function GamemodeAITdm_Init()
 		
 	AddCallback_OnClientConnected( OnPlayerConnected )
 	
-	AddCallback_NPCLeeched( OnSpectreLeeched )
+	AddCallback_NPCLeeched( AITdm_OnNPCLeeched )
 	
 	if ( GetCurrentPlaylistVarInt( "aitdm_archer_grunts", 0 ) == 0 )
 	{
 		AiGameModes_SetNPCWeapons( "npc_soldier", [ "mp_weapon_rspn101", "mp_weapon_dmr", "mp_weapon_r97", "mp_weapon_lmg" ] )
 		AiGameModes_SetNPCWeapons( "npc_spectre", [ "mp_weapon_hemlok_smg", "mp_weapon_doubletake", "mp_weapon_mastiff" ] )
-		AiGameModes_SetNPCWeapons( "npc_stalker", [ "mp_weapon_hemlok_smg", "mp_weapon_lstar", "mp_weapon_mastiff" ] )
+		AiGameModes_SetNPCWeapons( "npc_stalker", [ "mp_weapon_hemlok_smg", "mp_weapon_doubletake", "mp_weapon_mastiff" ] )
 	}
 	else
 	{
@@ -90,20 +90,22 @@ void function AITdm_SetLevelReapers( int level )
 }
 //
 
-// Starts skyshow, this also requiers AINs but doesn't crash if they're missing
 void function OnPrematchStart()
 {
-	thread StratonHornetDogfightsIntense()
-}
-
-void function OnPlaying()
-{	
 	// don't run spawning code if ains and nms aren't up to date
 	if ( GetAINScriptVersion() == AIN_REV && GetNodeCount() != 0 )
 	{
 		thread SpawnIntroBatch_Threaded( TEAM_MILITIA )
 		thread SpawnIntroBatch_Threaded( TEAM_IMC )
 	}
+
+	// Starts skyshow, this also requires AINs but doesn't crash if they're missing
+	if ( !Flag( "LevelHasRoof" ) )
+		thread StratonHornetDogfightsIntense()
+}
+
+void function OnPlaying()
+{
 }
 
 // Sets up mode specific hud on client
@@ -115,21 +117,19 @@ void function OnPlayerConnected( entity player )
 // Used to handle both player and ai events
 void function HandleScoreEvent( entity victim, entity attacker, var damageInfo )
 {
-	// Basic checks
-	if ( !IsValid( attacker ) || victim == attacker || !( attacker.IsPlayer() || attacker.IsTitan() ) || GetGameState() != eGameState.Playing )
+	// if victim is a non-titan npc that is owned by players, don't add score
+	if ( !VictimIsValidForAITdmScore( victim ) )
 		return
-	// Hacked spectre filter
-	if ( victim.GetOwner() == attacker )
+
+	if ( !AttackerIsValidForAITdmScore( victim, attacker, damageInfo ) )
 		return
+
 	// NPC titans without an owner player will not count towards any team's score
 	if ( attacker.IsNPC() && attacker.IsTitan() )
 		attacker = GetPetTitanOwner( attacker )
 	if ( !IsValid( attacker ) || !attacker.IsPlayer() )
 		return
 	
-	// Split score so we can check if we are over the score max
-	// without showing the wrong value on client
-	int teamScore
 	int playerScore
 	string eventName
 	
@@ -151,7 +151,7 @@ void function HandleScoreEvent( entity victim, entity attacker, var damageInfo )
 				break
 		}
 		
-		// Titan kills get handled bellow this
+		// Titan kills get handled below this
 		if ( eventName != "KillNPCTitan"  && eventName != "" )
 			playerScore = ScoreEvent_GetPointValue( GetScoreEvent( eventName ) )
 	}
@@ -163,17 +163,64 @@ void function HandleScoreEvent( entity victim, entity attacker, var damageInfo )
 	if ( victim.IsTitan() && victim.GetBossPlayer() != attacker )
 		playerScore += 10
 	
-	
-	teamScore = playerScore
-	
+	AddAITdmPlayerTeamScore( attacker, playerScore )
+}
+
+bool function AttackerIsValidForAITdmScore( entity victim, entity attacker, var damageInfo )
+{
+	// Basic checks
+	if ( !IsValid( attacker ) )
+		return false
+	if ( victim == attacker || !( attacker.IsPlayer() || attacker.IsTitan() ) || GetGameState() != eGameState.Playing )
+		return false
+
+	// Hacked spectre and pet titan filter
+	if ( victim.GetOwner() == attacker || victim.GetBossPlayer() == attacker )
+		return false
+
+	// NPC titans without an owner player will not count towards any team's score
+	if ( attacker.IsNPC() && attacker.IsTitan() && !IsValid( GetPetTitanOwner( attacker ) ) )
+		return false
+
+	return true
+}
+
+bool function VictimIsValidForAITdmScore( entity victim )
+{
+	if ( !IsValid( victim ) )
+		return false
+
+	// if victim is a non-titan npc that is owned by players, don't add score
+	if ( victim.IsNPC() && !victim.IsTitan() )
+	{
+		entity bossPlayer = victim.GetBossPlayer()
+		entity owner = victim.GetOwner()
+		if ( IsValid( bossPlayer ) && bossPlayer.IsPlayer() )
+			return false
+		if ( IsValid( owner ) && owner.IsPlayer() )
+			return false
+	}
+
+	return true
+}
+
+void function AddAITdmPlayerTeamScore( entity player, int score )
+{
+	if ( !IsValid( player ) || !player.IsPlayer() || score <= 0 )
+		return
+
+	int teamScore = score
 	// Check score so we dont go over max
-	if ( GameRules_GetTeamScore(attacker.GetTeam()) + teamScore > GetScoreLimit_FromPlaylist() )
-		teamScore = GetScoreLimit_FromPlaylist() - GameRules_GetTeamScore(attacker.GetTeam())
-	
+	int currentTeamScore = GameRules_GetTeamScore( player.GetTeam() )
+	int scoreLimit = GetScoreLimit_FromPlaylist()
+	if ( currentTeamScore + teamScore > scoreLimit )
+		teamScore = maxint( 0, scoreLimit - currentTeamScore )
+
 	// Add score + update network int to trigger the "Score +n" popup
-	AddTeamScore( attacker.GetTeam(), teamScore )
-	attacker.AddToPlayerGameStat( PGS_ASSAULT_SCORE, playerScore )
-	attacker.SetPlayerNetInt("AT_bonusPoints", attacker.GetPlayerGameStat( PGS_ASSAULT_SCORE ) )
+	if ( teamScore > 0 )
+		AddTeamScore( player.GetTeam(), teamScore )
+	player.AddToPlayerGameStat( PGS_ASSAULT_SCORE, score )
+	player.SetPlayerNetInt( "AT_bonusPoints", player.GetPlayerGameStat( PGS_ASSAULT_SCORE ) )
 }
 
 // When attrition starts both teams spawn ai on preset nodes, after that
@@ -227,6 +274,13 @@ void function SpawnIntroBatch_Threaded( int team )
 
 	shipNodes = GetValidIntroDropShipSpawn( podNodes )
 
+	// calculate intro spawn delay
+	float introLength = ClassicMP_GetIntroLength()
+	float introSpawnRequiredTime = expect float( GetDropPodAnimDuration() )
+
+	float introSpawnWait = introLength - introSpawnRequiredTime
+	if ( introSpawnWait > 0 )
+		wait introSpawnWait
 
 	// Spawn logic
 	int startIndex = 0
@@ -236,28 +290,31 @@ void function SpawnIntroBatch_Threaded( int team )
 	int pods = RandomInt( podNodes.len() + 1 )
 	
 	int ships = shipNodes.len()
+	bool spawnSucceeded = false
 	
 	for ( int i = 0; i < file.squadsPerTeam; i++ )
 	{
-		if ( pods != 0 || ships == 0 )
+		if ( ( pods != 0 || ships == 0 ) && podNodes.len() > 0 ) // defensive fix for podNodes can sometimes be 0
 		{
+			spawnSucceeded = true // mark as we've done intro spawn, we'll wait before game-loop-spawn
 			int index = i
 			
 			if ( index > podNodes.len() - 1 )
-			index = RandomInt( podNodes.len() )
+				index = RandomInt( podNodes.len() )
 			
 			node = podNodes[ index ]
 			thread AiGameModes_SpawnDropPod( node.GetOrigin(), node.GetAngles(), team, "npc_soldier", SquadHandler )
 			
 			pods--
 		}
-		else
+		else if ( shipNodes.len() > 0 ) // defensive fix for shipNodes can sometimes be 0
 		{
+			spawnSucceeded = true // mark as we've done intro spawn, we'll wait before game-loop-spawn
 			if ( startIndex == 0 ) 
-			startIndex = i // save where we started
+				startIndex = i // save where we started
 			
-			node = shipNodes[ i - startIndex ]
-			thread AiGameModes_SpawnDropShip( node.GetOrigin(), node.GetAngles(), team, 4, SquadHandler )
+			node = shipNodes[ ( i - startIndex ) % shipNodes.len() ]
+			thread AiGameModes_SpawnDropShip( node.GetOrigin(), node.GetAngles(), team, SQUAD_SIZE, SquadHandler )
 			
 			ships--
 		}
@@ -269,7 +326,9 @@ void function SpawnIntroBatch_Threaded( int team )
 		first = false
 	}
 	
-	wait 15
+	// do wait before looping spawn starts if we did intro spawn
+	if ( spawnSucceeded )
+		wait 15.0
 	
 	thread Spawner_Threaded( team )
 }
@@ -277,63 +336,84 @@ void function SpawnIntroBatch_Threaded( int team )
 // Populates the match
 void function Spawner_Threaded( int team )
 {
-	svGlobal.levelEnt.EndSignal( "GameStateChanged" )
-
 	// used to index into escalation arrays
 	int index = team == TEAM_MILITIA ? 0 : 1
 	
 	file.levels = [ file.levelSpectres, file.levelSpectres ] // due we added settings, should init levels here!
 	
-	while( true )
+	// handle prematch and playing spawns
+	while( GetGameState() == eGameState.Prematch || GetGameState() == eGameState.Playing )
 	{
+		WaitFrame() // wait a frame each loop
+
 		Escalate( team )
 		
 		// TODO: this should possibly not count scripted npc spawns, probably only the ones spawned by this script
-		array<entity> npcs = GetNPCArrayOfTeam( team )
-		int count = npcs.len()
+		int infantryCount = 0
+		foreach ( entity npc in GetNPCArrayOfTeam( team ) )
+		{
+			if ( IsHumanSized( npc ) && !IsValid( npc.GetBossPlayer() ) )
+				infantryCount += 1
+		}
 		int reaperCount = GetNPCArrayEx( "npc_super_spectre", team, -1, <0,0,0>, -1 ).len()
 		
 		// REAPERS
 		if ( file.reapers[ index ] )
 		{
-			array< entity > points = SpawnPoints_GetDropPod()
-			if ( reaperCount < file.reapersPerTeam )
+			int reapersToSpawn = file.reapersPerTeam - reaperCount
+			if ( reapersToSpawn > 0 )
 			{
-				entity node = points[ GetSpawnPointIndex( points, team ) ]
-				waitthread AiGameModes_SpawnReaper( node.GetOrigin(), node.GetAngles(), team, "npc_super_spectre_aitdm", ReaperHandler )
+				for ( int i = 0; i < reapersToSpawn; i++ )
+				{
+					if ( i > 0 )
+						wait 2.0 // delay before next spawn
+
+					array< entity > points = SpawnPoints_GetTitan()
+					if ( points.len() == 0 )
+						points = SpawnPoints_GetDropPod()
+					if ( points.len() == 0 )
+						continue
+					entity node = points[ GetSpawnPointIndex( points, team ) ]
+					thread AiGameModes_SpawnReaper( node.GetOrigin(), node.GetAngles(), team, "npc_super_spectre_aitdm", ReaperHandler )
+				}
+
+				wait 8.0 // wait after each spawn wave
 			}
 		}
 		
 		// NORMAL SPAWNS
-		if ( count < file.squadsPerTeam * 4 - 2 )
+		int squadsToSpawn = ( file.squadsPerTeam * SQUAD_SIZE - 2 - infantryCount ) / SQUAD_SIZE
+		if ( squadsToSpawn > 0 )
 		{
-			string ent = file.podEntities[ index ][ RandomInt( file.podEntities[ index ].len() ) ]
-			
-			array< entity > points = GetZiplineDropshipSpawns()
-			// Prefer dropship when spawning grunts
-			if ( ent == "npc_soldier" && points.len() != 0 )
+			for ( int i = 0; i < squadsToSpawn; i++ )
 			{
-				if ( RandomInt( points.len() ) )
-				{
-					entity node = points[ GetSpawnPointIndex( points, team ) ]
-					waitthread Aitdm_SpawnDropShip( node, team )
-					continue
-				}
-			}
-			
-			points = SpawnPoints_GetDropPod()
-			entity node = points[ GetSpawnPointIndex( points, team ) ]
-			waitthread AiGameModes_SpawnDropPod( node.GetOrigin(), node.GetAngles(), team, ent, SquadHandler )
-		}
-		
-		WaitFrame()
-	}
-}
+				if ( i > 0 )
+					wait 2.0 // delay before next spawn
 
-void function Aitdm_SpawnDropShip( entity node, int team )
-{
-	thread AiGameModes_SpawnDropShip( node.GetOrigin(), node.GetAngles(), team, 4, SquadHandler )
-	wait 20
+				string ent = file.podEntities[ index ][ RandomInt( file.podEntities[ index ].len() ) ]
+				
+				array< entity > points = GetZiplineDropshipSpawns()
+				// Prefer dropship when spawning grunts
+				if ( CoinFlip() && ent == "npc_soldier" && points.len() != 0 )
+				{
+					if ( RandomInt( points.len() ) )
+					{
+						entity node = points[ GetSpawnPointIndex( points, team ) ]
+						thread AiGameModes_SpawnDropShip( node.GetOrigin(), node.GetAngles(), team, SQUAD_SIZE, SquadHandler )
+						continue
+					}
+				}
+				
+				points = SpawnPoints_GetDropPod()
+				if ( points.len() == 0 )
+					continue
+				entity node = points[ GetSpawnPointIndex( points, team ) ]
+				thread AiGameModes_SpawnDropPod( node.GetOrigin(), node.GetAngles(), team, ent, SquadHandler )
+			}
+
+			wait 15.0 // wait after each spawn wave
+		}
+	}
 }
 
 // Based on points tries to balance match
@@ -368,8 +448,6 @@ void function Escalate( int team )
 			SetGlobalNetInt( defcon, 4 )
 			return
 	}
-	
-	unreachable // hopefully
 }
 
 
@@ -395,6 +473,67 @@ int function GetSpawnPointIndex( array< entity > points, int team )
 	return RandomInt( points.len() )
 }
 
+// utility for handling assault target
+bool function IsValidNPCAssaultTarget( entity ent )
+{
+	// got killed but still valid?
+	if ( !IsAlive( ent ) )
+		return false
+
+	// cannot be targeted?
+	if ( ent.GetNoTarget() )
+		return false
+
+	// is invulnerable?
+	if ( ent.IsInvulnerable() )
+		return false
+
+	// npc
+	if ( ent.IsNPC() )
+	{
+		// titan
+		if ( ent.IsTitan() )
+		{
+			// is hot dropping?
+			if ( ent.e.isHotDropping )
+				return false
+
+			// is player owned?
+			if ( IsValid( ent.GetBossPlayer() ) )
+				return false
+		}
+	}
+
+	return true
+}
+
+// npc minimap and spawn checks
+void function AddMinimapForNPC( entity guy )
+{
+	if ( !IsAlive( guy ) )
+		return
+
+	guy.Minimap_AlwaysShow( TEAM_IMC, null )
+	guy.Minimap_AlwaysShow( TEAM_MILITIA, null )
+	foreach ( entity player in GetPlayerArray() )
+		guy.Minimap_AlwaysShow( 0, player )
+	guy.Minimap_SetHeightTracking( true )
+
+	if ( GAMETYPE == AI_TDM ) // eMinimapObject_npc.AI_TDM_AI only works for attrition!
+	{
+		// can be found in cl_gamemode_aitdm.nut
+		const array<string> AITDM_VALID_MINIMAP_NPCS =
+		[
+			"npc_soldier",
+			"npc_spectre",
+			"npc_stalker",
+			"npc_super_spectre"
+		]
+		if ( AITDM_VALID_MINIMAP_NPCS.contains( guy.GetClassName() ) )
+			guy.Minimap_SetCustomState( eMinimapObject_npc.AI_TDM_AI )
+	}
+}
+
 // tells infantry where to go
 // In vanilla there seem to be preset paths ai follow to get to the other teams vone and capture it
 // AI can also flee deeper into their zone suggesting someone spent way too much time on this
@@ -416,127 +555,207 @@ void function SquadHandler( array<entity> guys )
 		return
 
 	int team = firstValidGuy.GetTeam()
-	// show the squad enemy radar
-	array<entity> players = GetPlayerArrayOfEnemies( team )
+	bool hasHeavyArmorWeapon = false // let's check if guys have heavy armor weapons
 	foreach ( entity guy in guys )
 	{
-		if ( IsAlive( guy ) )
+		if ( !IsValid( guy ) )
+			continue
+		if ( hasHeavyArmorWeapon ) // found heavy armor weapon
+			break
+
+		foreach ( entity weapon in guy.GetMainWeapons() )
 		{
-			foreach ( player in players )
-				guy.Minimap_AlwaysShow( 0, player )
-		}
-	}
-
-	// Not all maps have assaultpoints / have weird assault points ( looking at you ac )
-	// So we use enemies with a large radius
-	while ( GetNPCArrayOfEnemies( team ).len() == 0 ) // if we can't find any enemy npcs, keep waiting
-		WaitFrame()
-
-	// our waiting is end, check if any soldiers left
-	bool squadAlive = false
-	foreach ( entity guy in guys )
-	{
-		if ( IsAlive( guy ) )
-			squadAlive = true
-		else
-			guys.removebyvalue( guy )
-	}
-	if ( !squadAlive )
-		return
-
-	array<entity> points = GetNPCArrayOfEnemies( team )
-	
-	vector point
-	point = points[ RandomInt( points.len() ) ].GetOrigin()
-	
-	// Setup AI, first assault point
-	foreach ( guy in guys )
-	{
-		if ( IsAlive( guy ) )
-		{
-			guy.EnableNPCFlag( NPC_ALLOW_PATROL | NPC_ALLOW_INVESTIGATE | NPC_ALLOW_HAND_SIGNALS | NPC_ALLOW_FLEE )
-			guy.AssaultPoint( point )
-			guy.AssaultSetGoalRadius( 1600 ) // 1600 is minimum for npc_stalker, works fine for others
-		}
-
-		//thread AITdm_CleanupBoredNPCThread( guy )
-	}
-	
-	// Every 5 - 15 secs change AssaultPoint
-	while ( true )
-	{	
-		foreach ( guy in guys )
-		{
-			// Check if alive
-			if ( !IsAlive( guy ) )
+			if ( !weapon.GetWeaponSettingBool( eWeaponVar.titanarmor_critical_hit_required ) )
 			{
-				guys.removebyvalue( guy )
-				continue
+				hasHeavyArmorWeapon = true
+				break
 			}
-			// Stop func if our squad has been killed off
-			if ( guys.len() == 0 )
-				return
 		}
+	}
+
+	array<entity> points
+	vector point
+	
+	// Setup AI
+	foreach ( entity guy in guys )
+	{
+		if ( !IsAlive( guy ) )
+			continue
+
+		// show the squad on radar
+		AddMinimapForNPC( guy )
+
+		guy.EnableNPCFlag( NPC_ALLOW_PATROL | NPC_ALLOW_INVESTIGATE | NPC_ALLOW_HAND_SIGNALS | NPC_ALLOW_FLEE )
+		if ( hasHeavyArmorWeapon ) // squads won't flee if they got heavy armor weapon
+			guy.DisableNPCFlag( NPC_ALLOW_FLEE )
+
+		guy.AssaultSetGoalRadius( 1600 ) // 1600 is minimum for npc_stalker, works fine for others
+	}
+
+	wait 3 // initial wait before guys disembark from droppod
+	
+	// Every 5 - 15 secs get a closest target and go to them
+	while ( true )
+	{
+		WaitFrame() // wait a frame each loop
+
+		// remove dead or leeched guys
+		ArrayRemoveDead( guys )
+		for ( int i = guys.len() - 1; i >= 0; i-- )
+		{
+			if ( guys[i].GetTeam() != team )
+				guys.remove( i )
+		}
+		// Stop func if our squad has been killed off
+		if ( guys.len() == 0 )
+			return
 
 		// Get point and send our whole squad to it
-		points = GetNPCArrayOfEnemies( team )
-		if ( points.len() == 0 ) // can't find any points here
+		points = []
+		array<entity> pointsToSearch = []
+		pointsToSearch.extend( GetNPCArrayOfEnemies( team ) )
+		foreach ( entity ent in pointsToSearch )
 		{
-			// Have to wait some amount of time before continuing
-			// because if we don't the server will continue checking this
-			// forever, aren't loops fun?
-			// This definitely didn't waste ~8 hours of my time reverting various
-			// launcher PRs before finding this mods PR that caused servers to
-			// freeze forever before having their process killed by the dedi watchdog
-			// without any logging. If anyone reads this, PLEASE add logging to your scripts
-			// for when weird edge cases happen, it can literally only help debugging. -Spoon
-			WaitFrame()
-			continue
-		}
-			
-		point = points[ RandomInt( points.len() ) ].GetOrigin()
-		
-		foreach ( guy in guys )
-		{
-			if ( IsAlive( guy ) )
-				guy.AssaultPoint( point )
+			if ( !IsValidNPCAssaultTarget( ent ) )
+				continue
+
+			// infantry specific: only search for targets with light armor if we don't have proper weapon
+			if ( !hasHeavyArmorWeapon && ent.GetArmorType() == ARMOR_TYPE_HEAVY )
+				continue
+
+			points.append( ent )
 		}
 
-		wait RandomFloatRange(5.0,15.0)
+		ArrayRemoveDead( points )
+		if ( points.len() == 0 )
+			continue
+
+		// get nearest enemy and send our full squad to it
+		entity enemy = GetClosest2D( points, guys[0].GetOrigin() )
+		if ( !IsAlive( enemy ) )
+			continue
+		point = enemy.GetOrigin()
+
+		// get clamped pos for first guy of guys
+		vector ornull clampedPos = NavMesh_ClampPointForAI( point, guys[0] )
+		if ( clampedPos == null )
+			continue
+		expect vector( clampedPos )
+		
+		foreach ( entity guy in guys )
+		{
+			if ( IsAlive( guy ) )
+				guy.AssaultPoint( clampedPos )
+		}
+
+		wait RandomFloatRange( 5.0, 15.0 )
 	}
 }
 
 // Award for hacking
-void function OnSpectreLeeched( entity spectre, entity player )
+// can't name it "OnNPCLeeched()" because there's a deprecated function with same name... and it's globalized.
+void function AITdm_OnNPCLeeched( entity npc, entity player )
 {
-	// Set Owner so we can filter in HandleScore
-	spectre.SetOwner( player )
-	// Add score + update network int to trigger the "Score +n" popup
-	AddTeamScore( player.GetTeam(), 1 )
-	player.AddToPlayerGameStat( PGS_ASSAULT_SCORE, 1 )
-	player.SetPlayerNetInt("AT_bonusPoints", player.GetPlayerGameStat( PGS_ASSAULT_SCORE ) )
+	if ( !IsValid( npc ) || !IsValid( player ) || !player.IsPlayer() )
+		return
+
+	npc.ai.preventOwnerDamage = true // required so we don't kill our spectres
+
+	// adding score: they can be re-hacked and we need to prevent gaining score multiple times
+	if ( !( "givenAttritionScore" in npc.s ) )
+	{
+		int playerScore = 0
+		switch ( npc.GetClassName() )
+		{
+			case "npc_soldier":
+			case "npc_spectre":
+			case "npc_stalker":
+				playerScore = 1
+				break
+			case "npc_super_spectre":
+				playerScore = 3
+				break
+			default:
+				playerScore = 0
+				break
+		}
+		// Add score + update network int to trigger the "Score +n" popup
+		AddAITdmPlayerTeamScore( player, playerScore )
+		npc.s.givenAttritionScore <- true // mark the npc as already given score to player
+	}
 }
 
 // Same as SquadHandler, just for reapers
 void function ReaperHandler( entity reaper )
 {
-	array<entity> players = GetPlayerArrayOfEnemies( reaper.GetTeam() )
-	foreach ( player in players )
-		reaper.Minimap_AlwaysShow( 0, player )
-	
+	if ( !IsValid( reaper ) )
+		return
+
+	int team = reaper.GetTeam()
+	// show on enemy radar
+	AddMinimapForNPC( reaper )
+
+	array<entity> points
 	reaper.AssaultSetGoalRadius( 500 )
+
+	wait 3 // initial wait before reapers do startup animation
 	
-	// Every 10 - 20 secs get a player and go to him
-	// Definetly not annoying or anything :)
-	while( IsAlive( reaper ) )
+	// Every 10 - 20 secs get a closest target and go to them. search for both players and npcs
+	while ( true )
 	{
-		players = GetPlayerArrayOfEnemies( reaper.GetTeam() )
-		if ( players.len() != 0 )
+		WaitFrame() // always wait before each loop!
+
+		if ( !IsAlive( reaper ) )
+			return
+
+		// check leechable
+		if ( reaper.GetTeam() != team )
+			return
+
+		points = []
+		array<entity> pointsToSearch = []
+		pointsToSearch.extend( GetNPCArrayOfEnemies( team ) )
+		pointsToSearch.extend( GetPlayerArrayOfEnemies_Alive( team ) )
+
+		// we mostly search for heavy armor targets
+		bool foundHeavyArmorTarget = false
+		foreach ( entity ent in pointsToSearch )
 		{
-			entity player = GetClosest2D( players, reaper.GetOrigin() )
-			reaper.AssaultPoint( player.GetOrigin() )
+			if ( !IsValidNPCAssaultTarget( ent ) )
+				continue
+
+			if ( ent.GetArmorType() == ARMOR_TYPE_HEAVY )
+			{
+				points.append( ent )
+				foundHeavyArmorTarget = true
+			}
 		}
-		wait RandomFloatRange(10.0,20.0)
+		// failsafe: can't find any heavy armor target!
+		if ( !foundHeavyArmorTarget )
+		{
+			foreach ( entity ent in pointsToSearch )
+			{
+				if ( !IsValidNPCAssaultTarget( ent ) )
+					continue
+
+				points.append( ent )
+			}
+		}
+
+		ArrayRemoveDead( points )
+		if ( points.len() == 0 )
+			continue
+
+		entity enemy = GetClosest2D( points, reaper.GetOrigin() )
+		if ( !IsValid( enemy ) )
+			continue
+		vector ornull clampedPos = NavMesh_ClampPointForAI( enemy.GetOrigin(), reaper )
+		if ( clampedPos == null )
+			continue
+		expect vector( clampedPos )
+		reaper.AssaultPoint( clampedPos )
+
+		wait RandomFloatRange( 10.0, 20.0 )
 	}
 	// thread AITdm_CleanupBoredNPCThread( reaper )
 }

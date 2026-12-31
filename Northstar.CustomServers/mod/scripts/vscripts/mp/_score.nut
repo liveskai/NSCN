@@ -14,14 +14,27 @@ global function ScoreEvent_SetEarnMeterValues
 global function ScoreEvent_SetupEarnMeterValuesForMixedModes
 global function ScoreEvent_SetupEarnMeterValuesForTitanModes
 
+global function ScoreEvent_GetPlayerMVP
+global function ScoreEvent_SetMVPCompareFunc
+global function ScoreEvent_PlayerAssist
+
 struct {
+	float earn_meter_pilot_multiplier = 1.0
+	float earn_meter_titan_multiplier = 1.0
+	int earn_meter_pilot_overdrive = ePilotOverdrive.Enabled
+
 	bool firstStrikeDone = false
+	IntFromEntityCompare mvpCompareFunc = null
 } file
 
 void function Score_Init()
 {
 	SvXP_Init()
 	AddCallback_OnClientConnected( InitPlayerForScoreEvents )
+
+	file.earn_meter_pilot_multiplier = GetCurrentPlaylistVarFloat( "earn_meter_pilot_multiplier", 1.0 )
+	file.earn_meter_titan_multiplier = GetCurrentPlaylistVarFloat( "earn_meter_titan_multiplier", 1.0 )
+	file.earn_meter_pilot_overdrive = GetCurrentPlaylistVarInt( "earn_meter_pilot_overdrive", ePilotOverdrive.Enabled )
 }
 
 void function InitPlayerForScoreEvents( entity player )
@@ -35,9 +48,9 @@ void function InitPlayerForScoreEvents( entity player )
 	player.s.currentTimedKillstreak_Onslaught <- 0 
 }
 
-void function AddPlayerScore( entity targetPlayer, string scoreEventName, entity associatedEnt = null, string noideawhatthisis = "", int pointValueOverride = -1 )
+void function AddPlayerScore( entity targetPlayer, string scoreEventName, entity associatedEnt = null, var displayTypeOverride = null, int pointValueOverride = -1, float earnMeterPercentage = -1 )
 {
-	ScoreEvent event = GetScoreEvent( scoreEventName )
+	ScoreEvent event = clone GetScoreEvent( scoreEventName )
 	
 	if ( !event.enabled || !IsValid( targetPlayer ) || !targetPlayer.IsPlayer() )
 		return
@@ -49,26 +62,46 @@ void function AddPlayerScore( entity targetPlayer, string scoreEventName, entity
 	if ( pointValueOverride != -1 )
 		event.pointValue = pointValueOverride 
 	
-	float scale = targetPlayer.IsTitan() ? event.coreMeterScalar : 1.0
+	float earnScale = targetPlayer.IsTitan() ? 0.0 : 1.0
+	float ownScale = targetPlayer.IsTitan() ? event.coreMeterScalar : 1.0
 	
-	float earnValue = event.earnMeterEarnValue * scale
-	float ownValue = event.earnMeterOwnValue * scale
+	float earnValue = event.earnMeterEarnValue * earnScale
+	float ownValue = event.earnMeterOwnValue * ownScale
+
+	if ( earnMeterPercentage != -1 )
+	{
+		earnValue *= earnMeterPercentage
+		ownValue *= earnMeterPercentage
+	}
 	
-	PlayerEarnMeter_AddEarnedAndOwned( targetPlayer, earnValue * scale, ownValue * scale )
+	PlayerEarnMeter_AddEarnedAndOwned( targetPlayer, earnValue, ownValue )
 	
 	// PlayerEarnMeter_AddEarnedAndOwned handles this scaling by itself, we just need to do this for the visual stuff
-	float pilotScaleVar = ( expect string ( GetCurrentPlaylistVarOrUseValue( "earn_meter_pilot_multiplier", "1" ) ) ).tofloat()
-	float titanScaleVar = ( expect string ( GetCurrentPlaylistVarOrUseValue( "earn_meter_titan_multiplier", "1" ) ) ).tofloat()
-	
 	if ( targetPlayer.IsTitan() )
 	{
-		earnValue *= titanScaleVar
-		ownValue *= titanScaleVar
+		ownValue *= file.earn_meter_titan_multiplier
 	}
 	else
 	{
-		earnValue *= pilotScaleVar
-		ownValue *= pilotScaleVar
+		earnValue *= file.earn_meter_pilot_multiplier
+		ownValue *= file.earn_meter_pilot_multiplier
+		if ( !PlayerEarnMeter_CanEarn( targetPlayer ) )
+		{
+			earnValue = 0.0
+			ownValue = 0.0
+		}
+		else if ( file.earn_meter_pilot_overdrive == ePilotOverdrive.Only )
+			ownValue = 0.0
+		else if ( file.earn_meter_pilot_overdrive == ePilotOverdrive.Disabled )
+			earnValue = 0.0
+	}
+
+	if ( displayTypeOverride != null && displayTypeOverride != "" )
+	{
+		if ( typeof( displayTypeOverride ) == "int" )
+			event.displayType = expect int( displayTypeOverride )
+		else
+			event.displayType = int( displayTypeOverride )
 	}
 	
 	Remote_CallFunction_NonReplay( targetPlayer, "ServerCallback_ScoreEvent", event.eventId, event.pointValue, event.displayType, associatedHandle, ownValue, earnValue )
@@ -109,14 +142,20 @@ void function ScoreEvent_PlayerKilled( entity victim, entity attacker, var damag
 	victim.s.currentKillstreak = 0
 	victim.s.lastKillTime = 0.0
 	victim.s.currentTimedKillstreak = 0
+	victim.s.lastKillTime_Mayhem = 0.0
+	victim.s.currentTimedKillstreak_Mayhem = 0
+	victim.s.lastKillTime_Onslaught = 0.0
+	victim.s.currentTimedKillstreak_Onslaught = 0
 	
 	victim.p.numberOfDeathsSinceLastKill++ // this is reset on kill
+	victim.p.lastDeathTime = Time()
 	victim.p.lastKiller = attacker
+	victim.p.seekingRevenge = true
 	
 	// have to do this early before we reset victim's player killstreaks
 	// nemesis when you kill a player that is dominating you
 	if ( attacker.IsPlayer() && attacker in victim.p.playerKillStreaks && victim.p.playerKillStreaks[ attacker ] >= NEMESIS_KILL_REQUIREMENT )
-		AddPlayerScore( attacker, "Nemesis" )
+		AddPlayerScore( attacker, "Nemesis", attacker )
 	
 	// reset killstreaks on specific players
 	foreach ( entity killstreakPlayer, int numKills in victim.p.playerKillStreaks )
@@ -128,9 +167,19 @@ void function ScoreEvent_PlayerKilled( entity victim, entity attacker, var damag
 	if ( !attacker.IsPlayer() )
 		return
 
-	attacker.p.numberOfDeathsSinceLastKill = 0 // since they got a kill, remove the comeback trigger
 	// pilot kill
-	AddPlayerScore( attacker, "KillPilot", victim )
+	string pilotKillEvent = "KillPilot"
+	if ( IsPilotEliminationBased() )
+		pilotKillEvent = "EliminatePilot"
+
+	AddPlayerScore( attacker, pilotKillEvent, victim )
+
+	// mvp kill
+	bool enoughPlayerForMVP = GetPlayerArrayOfTeam( victim.GetTeam() ).len() > 1
+	if ( IsFFAGame() )
+		enoughPlayerForMVP = GetPlayerArray().len() > 2
+	if ( enoughPlayerForMVP && ScoreEvent_GetPlayerMVP( victim.GetTeam() ) == victim )
+		AddPlayerScore( attacker, "KilledMVP", victim )
 	
 	// headshot
 	if ( DamageInfo_GetCustomDamageType( damageInfo ) & DF_HEADSHOT )
@@ -145,26 +194,25 @@ void function ScoreEvent_PlayerKilled( entity victim, entity attacker, var damag
 	
 	// comeback
 	if ( attacker.p.numberOfDeathsSinceLastKill >= COMEBACK_DEATHS_REQUIREMENT )
-	{
 		AddPlayerScore( attacker, "Comeback" )
-		attacker.p.numberOfDeathsSinceLastKill = 0
-	}
+	attacker.p.numberOfDeathsSinceLastKill = 0 // since they got a kill, reset the comeback counter
 	
 	// revenge + quick revenge
-	if ( attacker.p.lastKiller == victim )
+	if ( attacker.p.lastKiller == victim && attacker.p.seekingRevenge )
 	{
-		if ( Time() - GetPlayerLastRespawnTime( attacker ) < QUICK_REVENGE_TIME_LIMIT )
-			AddPlayerScore( attacker, "QuickRevenge" )
+		if ( Time() <= attacker.p.lastDeathTime + QUICK_REVENGE_TIME_LIMIT )
+			AddPlayerScore( attacker, "QuickRevenge", victim )
 		else
-			AddPlayerScore( attacker, "Revenge" )
+			AddPlayerScore( attacker, "Revenge", victim )
+		attacker.p.seekingRevenge = false
 	}
 	
 	// untimed killstreaks
 	attacker.s.currentKillstreak++
 	if ( attacker.s.currentKillstreak == KILLINGSPREE_KILL_REQUIREMENT )
-		AddPlayerScore( attacker, "KillingSpree" )
+		AddPlayerScore( attacker, "KillingSpree", attacker )
 	else if ( attacker.s.currentKillstreak == RAMPAGE_KILL_REQUIREMENT )
-		AddPlayerScore( attacker, "Rampage" )
+		AddPlayerScore( attacker, "Rampage", attacker )
 	
 	// increment untimed killstreaks against specific players
 	if ( !( victim in attacker.p.playerKillStreaks ) )
@@ -174,7 +222,7 @@ void function ScoreEvent_PlayerKilled( entity victim, entity attacker, var damag
 	
 	// dominating
 	if ( attacker.p.playerKillStreaks[ victim ] >= DOMINATING_KILL_REQUIREMENT )
-		AddPlayerScore( attacker, "Dominating" )
+		AddPlayerScore( attacker, "Dominating", victim )
 	
 	if ( Time() - attacker.s.lastKillTime > CASCADINGKILL_REQUIREMENT_TIME )
 	{
@@ -188,9 +236,9 @@ void function ScoreEvent_PlayerKilled( entity victim, entity attacker, var damag
 		attacker.s.currentTimedKillstreak++
 		
 		if ( attacker.s.currentTimedKillstreak == DOUBLEKILL_REQUIREMENT_KILLS )
-			AddPlayerScore( attacker, "DoubleKill" )
+			AddPlayerScore( attacker, "DoubleKill", attacker )
 		else if ( attacker.s.currentTimedKillstreak == TRIPLEKILL_REQUIREMENT_KILLS )
-			AddPlayerScore( attacker, "TripleKill" )
+			AddPlayerScore( attacker, "TripleKill", attacker )
 		else if ( attacker.s.currentTimedKillstreak >= MEGAKILL_REQUIREMENT_KILLS )
 			AddPlayerScore( attacker, "MegaKill", attacker )
 	}
@@ -210,44 +258,28 @@ void function ScoreEvent_TitanDoomed( entity titan, entity attacker, var damageI
 
 void function ScoreEvent_TitanKilled( entity victim, entity attacker, var damageInfo )
 {
+	// titan damage history is stored on titanSoul, except when killed by termination where it is on victim
+	bool killedByTermination = DamageInfo_GetDamageSourceIdentifier( damageInfo ) == eDamageSourceId.titan_execution
+	entity damageHistorySaver = killedByTermination ? victim : victim.GetTitanSoul()
+	if ( IsValid( damageHistorySaver ) )
+		ScoreEvent_PlayerAssist( damageHistorySaver, attacker, "TitanAssist" )
+
 	// will this handle npc titans with no owners well? i have literally no idea
-	if ( !attacker.IsPlayer() )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() )
 		return
 
+	string scoreEvent = "KillTitan"
 	if ( attacker.IsTitan() )
-	{
-		if( victim.GetBossPlayer() || victim.IsPlayer() ) // to confirm this is a pet titan or player titan
-			AddPlayerScore( attacker, "TitanKillTitan", attacker ) // this will show the "Titan Kill" callsign event
-		else
-			AddPlayerScore( attacker, "TitanKillTitan" )
-	}
-	else
-	{
-		if( victim.GetBossPlayer() || victim.IsPlayer() )
-			AddPlayerScore( attacker, "KillTitan", attacker )
-		else
-			AddPlayerScore( attacker, "KillTitan" )
-	}
+		scoreEvent = "TitanKillTitan"
 
-	entity soul = victim.GetTitanSoul()
-	if ( IsValid( soul ) )
-	{
-		table<int, bool> alreadyAssisted
-		
-		foreach( DamageHistoryStruct attackerInfo in soul.e.recentDamageHistory )
-		{
-			if ( !IsValid( attackerInfo.attacker ) || !attackerInfo.attacker.IsPlayer() || attackerInfo.attacker == soul )
-				continue
-			
-			bool exists = attackerInfo.attacker.GetEncodedEHandle() in alreadyAssisted ? true : false
-			if( attackerInfo.attacker != attacker && !exists )
-			{
-				alreadyAssisted[attackerInfo.attacker.GetEncodedEHandle()] <- true
-				AddPlayerScore(attackerInfo.attacker, "TitanAssist" )
-				Remote_CallFunction_NonReplay( attackerInfo.attacker, "ServerCallback_SetAssistInformation", attackerInfo.damageSourceId, attacker.GetEncodedEHandle(), soul.GetEncodedEHandle(), attackerInfo.time ) 
-			}
-		}
-	}
+	if ( IsTitanEliminationBased() )
+		scoreEvent = "EliminateTitan"
+
+	bool isPlayerTitan = IsValid( victim.GetBossPlayer() ) || victim.IsPlayer()
+	if ( isPlayerTitan ) // to confirm this is a pet titan or player titan
+		AddPlayerScore( attacker, scoreEvent, attacker ) // this will show the "Titan Kill" callsign event
+	else
+		AddPlayerScore( attacker, scoreEvent )
 
 	if( !victim.IsNPC() ) // don't let killing a npc titan plays dialogue
 		KilledPlayerTitanDialogue( attacker, victim )
@@ -262,11 +294,17 @@ void function ScoreEvent_NPCKilled( entity victim, entity attacker, var damageIn
 	}
 	catch ( ex ) {}
 
-	if ( !attacker.IsPlayer() )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() )
 		return
 
-	// mayhem/onslaught (timed killstreaks vs AI)
-	
+	// headshot on NPCs (0 earn meter)
+	if ( DamageInfo_GetCustomDamageType( damageInfo ) & DF_HEADSHOT )
+		AddPlayerScore( attacker, "Headshot", victim, null, -1, 0.0 )
+
+	// mayhem/onslaught (timed killstreaks vs human-sized AI)
+	if ( !IsHumanSized( victim ) )
+		return
+
 	// reset before checking
 	if ( Time() - attacker.s.lastKillTime_Mayhem > MAYHEM_REQUIREMENT_TIME )
 	{
@@ -332,14 +370,20 @@ void function ScoreEvent_SetEarnMeterValues( string eventName, float earned, flo
 
 void function ScoreEvent_SetupEarnMeterValuesForMixedModes() // mixed modes in this case means modes with both pilots and titans
 {
+	if ( IsLobby() )
+		return
+
 	// todo needs earn/overdrive values
 	// player-controlled stuff
 	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.07, 0.15, 0.33 ) // 5% for titan cores
+	ScoreEvent_SetEarnMeterValues( "EliminatePilot", 0.07, 0.15, 0.33 )
 	ScoreEvent_SetEarnMeterValues( "KillTitan", 0.0, 0.15 )
+	ScoreEvent_SetEarnMeterValues( "EliminateTitan", 0.0, 0.15 )
 	ScoreEvent_SetEarnMeterValues( "TitanKillTitan", 0.0, 0.0 ) // unsure
 	ScoreEvent_SetEarnMeterValues( "PilotBatteryStolen", 0.0, 0.35 ) // this actually just doesn't have overdrive in vanilla even
 	ScoreEvent_SetEarnMeterValues( "Headshot", 0.0, 0.02 )
 	ScoreEvent_SetEarnMeterValues( "FirstStrike", 0.0, 0.05 )
+	ScoreEvent_SetEarnMeterValues( "Execution", 0.0, 0.1 )
 	ScoreEvent_SetEarnMeterValues( "PilotBatteryApplied", 0.0, 0.35 )
 	
 	// ai
@@ -353,6 +397,61 @@ void function ScoreEvent_SetupEarnMeterValuesForMixedModes() // mixed modes in t
 void function ScoreEvent_SetupEarnMeterValuesForTitanModes()
 {
 	// relatively sure we don't have to do anything here but leaving this function for consistency
+}
+
+entity function ScoreEvent_GetPlayerMVP( int team = 0 )
+{
+	if ( IsFFAGame() )
+		team = 0
+
+	array<entity> sortedPlayer
+	if ( file.mvpCompareFunc != null )
+		sortedPlayer = GetSortedPlayers( file.mvpCompareFunc, team )
+	else
+		sortedPlayer = GetSortedPlayers( GameMode_GetScoreCompareFunc( GAMETYPE ), team )
+
+	if ( sortedPlayer.len() == 0 )
+		return null
+
+	return sortedPlayer[ 0 ]
+}
+
+void function ScoreEvent_SetMVPCompareFunc( IntFromEntityCompare func )
+{
+	file.mvpCompareFunc = func
+}
+
+void function ScoreEvent_PlayerAssist( entity victim, entity attacker, string eventName, var displayTypeOverride = null )
+{
+	if ( !IsValid( victim ) || victim.IsMarkedForDeletion() )
+		return
+
+	table<int, bool> alreadyAssisted
+	foreach ( DamageHistoryStruct attackerInfo in victim.e.recentDamageHistory )
+	{
+		if ( !IsValid( attackerInfo.attacker ) || !attackerInfo.attacker.IsPlayer() )
+			continue
+
+		if ( attackerInfo.attacker == victim )
+			continue
+
+		if ( attackerInfo.attacker == victim.GetOwner() || attackerInfo.attacker == victim.GetBossPlayer() )
+			continue
+
+		if ( IsSoul( victim ) && attackerInfo.attacker == victim.GetTitan() )
+			continue
+
+		int eHandle = attackerInfo.attacker.GetEncodedEHandle()
+		bool exists = eHandle in alreadyAssisted
+		if ( attackerInfo.attacker != attacker && !exists )
+		{
+			alreadyAssisted[ eHandle ] <- true
+			int killerHandle = ( IsValid( attacker ) && !attacker.IsProjectile() ) ? attacker.GetEncodedEHandle() : victim.GetEncodedEHandle()
+			Remote_CallFunction_NonReplay( attackerInfo.attacker, "ServerCallback_SetAssistInformation", attackerInfo.damageSourceId, killerHandle, victim.GetEncodedEHandle(), attackerInfo.time )
+			AddPlayerScore( attackerInfo.attacker, eventName, victim, displayTypeOverride )
+			attackerInfo.attacker.AddToPlayerGameStat( PGS_ASSISTS, 1 )
+		}
+	}
 }
 
 // faction dialogue

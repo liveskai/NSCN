@@ -26,6 +26,8 @@ const array<int> LOADOUT_GRACE_CANCEL_BUTTONS =
 	IN_MELEE
 ]
 
+const float REFUSE_NOTIFICATION_DURATION = 5.0
+
 typedef TryGetTitanLoadoutCallbackType sTryGetTitanLoadoutCallbackReturn functionref( entity player, TitanLoadoutDef loadout, bool wasChanged )
 
 struct {
@@ -34,6 +36,7 @@ struct {
 	array< TryGetTitanLoadoutCallbackType > onTryGetTitanLoadoutCallbacks
 	
 	array<entity> dirtyLoadouts
+	table<entity, float> playerNotifyAllowedTime
 	bool functionref( entity ) allowChangeLoadoutFunc = null
 } file
 
@@ -46,8 +49,11 @@ void function SvLoadoutsMP_Init()
 	RegisterSignal( "GracePeriodDone" ) // temp to get weapons\_weapon_utility.nut:2271 to behave
 	RegisterSignal( "LoadoutGracePeriodRestart" )
 	RegisterSignal( "GiveLoadoutWhenIntroOver" )
+	RegisterSignal( "WaitForPlayerCloseMenu" )
+	RegisterSignal( "LoadoutMenuClosed" )
 	
 	AddCallback_OnClientConnected( LoadoutsMPInitPlayer )
+	AddCallback_OnClientDisconnected( LoadoutsMP_OnClientDisconnected )
 	AddCallback_OnPlayerRespawned( LoadoutsMP_OnPlayerRespawned )
 	AddDamageByCallback( "player", LoadoutsMP_OnPlayerDealtDamage )
 	AddCallback_OnPlayerKilled( LoadoutsMP_OnEntityKilled )
@@ -141,6 +147,14 @@ void function LoadoutsMPInitPlayer( entity player )
 	// these netints are required for callsigns and such to display correctly on other clients
 	player.SetPlayerNetInt( "activeCallingCardIndex", player.GetPersistentVarAsInt( "activeCallingCardIndex" ) )
 	player.SetPlayerNetInt( "activeCallsignIconIndex", player.GetPersistentVarAsInt( "activeCallsignIconIndex" ) )
+
+	file.playerNotifyAllowedTime[ player ] <- 0.0
+}
+
+void function LoadoutsMP_OnClientDisconnected( entity player )
+{
+	if ( player in file.playerNotifyAllowedTime )
+		delete file.playerNotifyAllowedTime[ player ]
 }
 
 // loadout clientcommands
@@ -194,7 +208,10 @@ bool function ClientCommandCallback_RequestTitanLoadout( entity player, array<st
 	SetPersistentSpawnLoadoutIndex( player, "titan", index )
 	
 	if ( !IsLobby() )
+	{
+		thread WaitForPlayerCloseMenuThenNotifyTitanLoadout( player )
 		EarnMeterMP_SetTitanLoadout( player )
+	}
 	
 	return true
 }
@@ -286,8 +303,14 @@ bool function ClientCommandCallback_SwapSecondaryAndWeapon3PersistentLoadoutData
 
 bool function ClientCommandCallback_SetBurnCardPersistenceSlot( entity player, array<string> args )
 {
-	if ( args.len() != 1 || GetGameState() >= eGameState.Playing )
+	if ( args.len() != 1 )
 		return true
+
+	if ( GetGameState() >= eGameState.Playing )
+	{
+		TryNotifyPlayerOfLoadoutChangeFailed( player, "#LOADOUT_CHANGE_NEXT_MATCH" )
+		return true
+	}
 	
 	print( player + " SetBurnCardPersistenceSlot " + args[0] )
 	
@@ -351,7 +374,12 @@ bool function ClientCommandCallback_LoadoutMenuClosed( entity player, array<stri
 
 bool function ClientCommandCallback_InGameMPMenuClosed( entity player, array<string> args )
 {
-	TryGivePilotLoadoutForGracePeriod( player )
+	if ( player.s.loadoutDirty && !TryGivePilotLoadoutForGracePeriod( player ) )
+	{
+		player.s.loadoutDirty = false
+		TryNotifyPlayerOfLoadoutChangeFailed( player, "#LOADOUT_CHANGE_NEXT_PILOT" )
+	}
+	player.Signal( "LoadoutMenuClosed" )
 	return true
 }
 
@@ -524,12 +552,10 @@ void function MonitorPlayerLoadoutGracePeriod( entity player )
 	EndPlayerLoadoutGracePeriod( player )
 }
 
-void function TryGivePilotLoadoutForGracePeriod( entity player )
+bool function TryGivePilotLoadoutForGracePeriod( entity player )
 {
 	if ( !IsLobby() && IsAlive( player ) && player.s.loadoutDirty && !player.IsTitan() && !player.ContextAction_IsActive() )
 	{
-		player.s.loadoutDirty = false
-	
 		// for intros
 		float respawnTimeReal
 		if ( "graceStartTime" in player.s && expect float( player.s.graceStartTime ) > 0.0 )
@@ -545,16 +571,18 @@ void function TryGivePilotLoadoutForGracePeriod( entity player )
 		
 		if ( allowOverride || ( file.loadoutGracePeriodEnabled && ( GetGameState() < eGameState.Playing || ( player.s.inGracePeriod && Time() - respawnTimeReal <= CLASS_CHANGE_GRACE_PERIOD ) ) ) )
 		{
+			player.s.loadoutDirty = false
 			if ( !Loadouts_CanGivePilotLoadout( player ) && player.GetParent() != null && ( HasCinematicFlag( player, CE_FLAG_INTRO ) || HasCinematicFlag( player, CE_FLAG_CLASSIC_MP_SPAWNING ) || HasCinematicFlag( player, CE_FLAG_WAVE_SPAWNING ) ) )
 				thread GiveLoadoutWhenIntroOver( player )
 			else
 				Loadouts_TryGivePilotLoadout( player )
 			
 			player.p.usingLoadoutCrate = false
+			return true
 		}
-		else
-			SendHudMessage( player, "#LOADOUT_CHANGE_NEXT_PILOT", -1, 0.4, 255, 255, 255, 255, 0.15, 3.0, 0.5 )
 	}
+
+	return false
 }
 
 void function GiveLoadoutWhenIntroOver( entity player )
@@ -569,4 +597,36 @@ void function GiveLoadoutWhenIntroOver( entity player )
 	
 	if ( LoadoutsMP_HasOverrideAllowChangeLoadout( player ) || ( file.loadoutGracePeriodEnabled && PlayerIsInGracePeriod( player ) ) )
 		Loadouts_TryGivePilotLoadout( player )
+}
+
+void function WaitForPlayerCloseMenuThenNotifyTitanLoadout( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+	player.Signal( "WaitForPlayerCloseMenu" )
+	player.EndSignal( "WaitForPlayerCloseMenu" )
+
+	player.WaitSignal( "LoadoutMenuClosed" )
+	if ( player.IsTitan() || IsValid( player.GetPetTitan() ) )
+		TryNotifyPlayerOfLoadoutChangeFailed( player, "#LOADOUT_CHANGE_NEXT_TITAN" )
+}
+
+bool function TryNotifyPlayerOfLoadoutChangeFailed( entity player, string message )
+{
+	if ( !IsValid( player ) )
+		return false
+
+	if ( !( player in file.playerNotifyAllowedTime ) )
+		file.playerNotifyAllowedTime[ player ] <- 0.0
+
+	if ( Time() > file.playerNotifyAllowedTime[ player ] && IsAlive( player ) )
+	{
+		if ( GetGameState() >= eGameState.Playing )
+		{
+			SendHudMessage( player, message, -1, 0.4, 255, 255, 255, 255, 0.15, 3.0, 0.5 )
+			file.playerNotifyAllowedTime[ player ] = Time() + REFUSE_NOTIFICATION_DURATION
+			return true
+		}
+	}
+
+	return false
 }

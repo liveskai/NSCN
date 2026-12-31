@@ -4,6 +4,12 @@ global function GamemodeTFFA_Init
 
 const float TFFAIntroLength = 15.0
 
+// modified: for saving player's score in ffa, don't let mid-game joined players get illegal scores
+struct
+{
+	table<entity, int> ffaPlayerScore
+} file
+
 void function GamemodeTFFA_Init()
 {
 	SetSpawnpointGamemodeOverride( FFA )
@@ -12,10 +18,29 @@ void function GamemodeTFFA_Init()
 	TrackTitanDamageInPlayerGameStat( PGS_ASSAULT_SCORE )
 	ScoreEvent_SetupEarnMeterValuesForMixedModes()
 	SetLoadoutGracePeriodEnabled( false )
+
+	FlagSet( "IgnoreStartSpawn" ) // ffa gamemodes should always set this
+	SetUpTFFAScoreEvents()
 	
 	ClassicMP_SetCustomIntro( TFFAIntroSetup, TFFAIntroLength )
+	ClassicMP_ForceDisableEpilogue( true )
 	
 	AddCallback_OnPlayerKilled( AddTeamScoreForPlayerKilled ) // dont have to track autotitan kills since you cant leave your titan in this mode
+	AddCallback_OnClientConnected( OnClientConnected )
+}
+
+void function SetUpTFFAScoreEvents()
+{
+	// pilot kill: 15% for titans
+	// titan kill: 0%
+	// titan assist: 0%
+	// execution: 10%
+	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.0, 0.15, 1.0 )
+	ScoreEvent_SetEarnMeterValues( "KillTitan", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "KillAutoTitan", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "TitanKillTitan", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "TitanAssist", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "Execution", 0.0, 0.1 )
 }
 
 void function TFFAIntroSetup()
@@ -35,7 +60,12 @@ void function TFFAIntroStartThreaded()
 	ClassicMP_OnIntroStarted()
 
 	foreach ( entity player in GetPlayerArray() )
-		TFFAIntroShowIntermissionCam( player )
+	{
+		if ( !IsPrivateMatchSpectator( player ) )
+			TFFAIntroShowIntermissionCam( player )
+		else
+			RespawnPrivateMatchSpectator( player )
+	}
 		
 	wait TFFAIntroLength
 	
@@ -72,10 +102,61 @@ void function PlayerWatchesTFFAIntroIntermissionCam( entity player )
 
 void function AddTeamScoreForPlayerKilled( entity victim, entity attacker, var damageInfo )
 {
+	if ( !IsValid( victim ) || !IsValid( attacker ) )
+		return
+
 	if ( victim != attacker && victim.IsPlayer() && attacker.IsPlayer() && GetGameState() == eGameState.Playing )
 	{
-		AddTeamScore( attacker.GetTeam(), 1 )
-		// why isn't this PGS_SCORE? odd game
-		attacker.AddToPlayerGameStat( PGS_ASSAULT_SCORE, 1 )
+		AddFFAPlayerTeamScore( attacker, 1 )
+	}
+}
+
+void function AddFFAPlayerTeamScore( entity player, int scoreAmount )
+{
+	AddTeamScore( player.GetTeam(), scoreAmount ) // add to team score
+	if ( player in file.ffaPlayerScore )
+		file.ffaPlayerScore[ player ] += scoreAmount // add for later we clean up
+	else
+		file.ffaPlayerScore[ player ] <- scoreAmount
+}
+
+void function OnClientConnected( entity player )
+{
+	file.ffaPlayerScore[ player ] <- 0
+	thread FFAPlayerScoreThink( player ) // good to have this! instead of DisconnectCallback this could handle a null player
+}
+
+void function FFAPlayerScoreThink( entity player )
+{
+	player.EndSignal( "OnDestroy" ) // this can handle disconnecting
+
+	table results = {
+		team = player.GetTeam()
+		score = 0
+	}
+
+	OnThreadEnd
+	(
+		function(): ( player, results )
+		{
+			int team = expect int( results.team )
+			int score = expect int( results.score )
+			if ( GetGameState() == eGameState.Playing ) // game still playing, we remove score from this player
+				AddTeamScore( team, -score )
+			if ( GetPlayerArrayOfTeam( team ).len() == 0 ) // all player of this team has disconnected!
+				AddTeamScore( team, -GameRules_GetTeamScore( team ) ) // remove all score
+			if ( player != null && player in file.ffaPlayerScore )
+				delete file.ffaPlayerScore[ player ]
+		}
+	)
+
+	// keep updating
+	while ( true )
+	{
+		results.team = player.GetTeam()
+		if ( player in file.ffaPlayerScore )
+			results.score = file.ffaPlayerScore[ player ]
+
+		WaitFrame()
 	}
 }

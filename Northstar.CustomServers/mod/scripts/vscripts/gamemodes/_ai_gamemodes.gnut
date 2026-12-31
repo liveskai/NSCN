@@ -102,20 +102,22 @@ void function AiGameModes_SpawnReaper( vector pos, vector rot, int team, string 
 	wait REAPER_WARPFALL_DELAY
 	entity reaper = CreateSuperSpectre( team, pos, rot )
 	reaper.EndSignal( "OnDestroy" )
-	// reaper highlight
-	Highlight_SetFriendlyHighlight( reaper, "sp_enemy_pilot" )
-	reaper.Highlight_SetParam( 1, 0, < 1,1,1 > )
-	SetDefaultMPEnemyHighlight( reaper )
-	Highlight_SetEnemyHighlight( reaper, "enemy_titan" )
-
-	SetSpawnOption_Titanfall( reaper )
+	// setup spawn
 	SetSpawnOption_Warpfall( reaper )
-	
 	if ( aiSettings != "" )
 		SetSpawnOption_AISettings( reaper, aiSettings )
 	
 	HideName( reaper ) // prevent flash a name onto it
+	reaper.kv.VisibilityFlags = ENTITY_VISIBLE_TO_NOBODY // prevent its model light from showing up
 	DispatchSpawn( reaper )
+	reaper.kv.VisibilityFlags = ENTITY_VISIBLE_TO_EVERYONE // restore visibility after warpfall starts in spawncallbacks
+
+	// reaper highlight
+	Highlight_SetFriendlyHighlight( reaper, "sp_friendly_pilot" )
+	reaper.Highlight_SetParam( 1, 0, HIGHLIGHT_COLOR_FRIENDLY )
+	reaper.e.hasDefaultEnemyHighlight = true // mark them as hasDefaultHighlight, so they'll save highlights after phase shift
+	SetDefaultMPEnemyHighlight( reaper )
+	Highlight_SetEnemyHighlight( reaper, "enemy_titan" )
 
 	reaper.WaitSignal( "WarpfallComplete" )
 	ShowName( reaper ) // show name again after drop
@@ -155,6 +157,7 @@ void function HotDrop_Spawnpoint( vector origin, int team, float impactTime, boo
 	{
 		damageAreaInfo = CreateEntity( "info_target" )
 		DispatchSpawn( damageAreaInfo )
+		damageAreaInfo.SetOrigin( origin )
 		AI_CreateDangerousArea_DamageDef( damageDef, damageAreaInfo, team, true, true )
 	}
 
@@ -170,21 +173,37 @@ void function HotDrop_Spawnpoint( vector origin, int team, float impactTime, boo
 		damageAreaInfo.Destroy()
 }
 
-// including aisettings stuff specifically for at bounty titans
 const float TITANFALL_WARNING_DURATION = 5.0
+const float TITAN_WARPFALL_DELAY = 2.5 // warpfall sound + fx + animation lasts 2.5s, add 2.5s more delay
+// including aisettings stuff specifically for at bounty titans
 void function AiGameModes_SpawnTitan( vector pos, vector rot, int team, string setFile, string aiSettings = "", void functionref( entity titan ) titanHandler = null )
 {
-	entity titan = CreateNPCTitan( setFile, TEAM_BOTH, pos, rot )
-	SetSpawnOption_Titanfall( titan )
-	SetSpawnOption_Warpfall( titan )
-
-	// modified: do a hotdrop spawnpoint warning
 	thread HotDrop_Spawnpoint( pos, team, TITANFALL_WARNING_DURATION, false, damagedef_titan_fall )
+
+	// warpfall variant
+	if ( Flag( "LevelHasRoof" ) )
+	{
+		wait TITAN_WARPFALL_DELAY
+		if ( aiSettings != "" )
+			waitthread NPCPrespawnWarpfallSequence( aiSettings, pos, rot )
+	}
+
+	entity titan = CreateNPCTitan( setFile, team, pos, rot )
+	// normal titanfall
+	if ( !Flag( "LevelHasRoof" ) )
+		SetSpawnOption_Titanfall( titan )
 	
 	if ( aiSettings != "" )
 		SetSpawnOption_AISettings( titan, aiSettings )
 	
 	DispatchSpawn( titan )
+
+	// warpfall variant
+	if ( Flag( "LevelHasRoof" ) )
+	{
+		thread PlayFXOnEntity( TURBO_WARP_COMPANY, titan, "offset" )
+		thread NPCTitanHotdrops( titan, true, "at_hotdrop_drop_2knee_turbo_upgraded" )
+	}
 	
 	if ( titanHandler != null )
 		thread titanHandler( titan )

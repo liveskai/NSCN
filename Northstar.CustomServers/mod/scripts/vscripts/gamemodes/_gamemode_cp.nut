@@ -39,30 +39,32 @@ void function GamemodeCP_Init()
 
 	RegisterSignal( "HardpointCaptureStart" )
 	ScoreEvent_SetupEarnMeterValuesForMixedModes()
+	CapturePointScoreEventSetUp()
 
 	AddCallback_OnPlayerKilled(GamemodeCP_OnPlayerKilled)
 	AddCallback_EntitiesDidLoad( SpawnHardpoints )
 	AddCallback_GameStateEnter( eGameState.Playing, StartHardpointThink )
 	AddCallback_OnClientConnected(GamemodeCP_InitPlayer)
 	AddCallback_OnClientDisconnected(GamemodeCP_RemovePlayer)
+}
 
-	ScoreEvent_SetEarnMeterValues("KillPilot",0.1,0.12)
-	ScoreEvent_SetEarnMeterValues("KillTitan",0,0)
-	ScoreEvent_SetEarnMeterValues("TitanKillTitan",0,0)
-	ScoreEvent_SetEarnMeterValues("PilotBatteryStolen",0,35)
-	ScoreEvent_SetEarnMeterValues("Headshot",0,0.02)
-	ScoreEvent_SetEarnMeterValues("FirstStrike",0,0.05)
+void function CapturePointScoreEventSetUp()
+{
+	// override settings
+	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.10, 0.10 )
+	ScoreEvent_SetEarnMeterValues( "PilotBatteryStolen", 0.0, 0.35 )
 
-	ScoreEvent_SetEarnMeterValues("ControlPointCapture",0.1,0.1)
-	ScoreEvent_SetEarnMeterValues("ControlPointHold",0.02,0.02)
-	ScoreEvent_SetEarnMeterValues("ControlPointAmped",0.2,0.15)
-	ScoreEvent_SetEarnMeterValues("ControlPointAmpedHold",0.05,0.05)
+	// ampHP specific
+	ScoreEvent_SetEarnMeterValues( "ControlPointCapture", 0.1, 0.1 )
+	ScoreEvent_SetEarnMeterValues( "ControlPointHold", 0.02, 0.02 )
+	ScoreEvent_SetEarnMeterValues( "ControlPointAmped", 0.1, 0.1 )
+	ScoreEvent_SetEarnMeterValues( "ControlPointAmpedHold", 0.02, 0.02 )
 
-	ScoreEvent_SetEarnMeterValues("HardpointAssault",0.10,0.15)
-	ScoreEvent_SetEarnMeterValues("HardpointDefense",0.5,0.10)
-	ScoreEvent_SetEarnMeterValues("HardpointPerimeterDefense",0.1,0.12)
-	ScoreEvent_SetEarnMeterValues("HardpointSiege",0.1,0.15)
-	ScoreEvent_SetEarnMeterValues("HardpointSnipe",0.1,0.15)
+	ScoreEvent_SetEarnMeterValues( "HardpointAssault", 0.05, 0.05 )
+	ScoreEvent_SetEarnMeterValues( "HardpointDefense", 0.05, 0.05 )
+	ScoreEvent_SetEarnMeterValues( "HardpointPerimeterDefense", 0.05, 0.05 )
+	ScoreEvent_SetEarnMeterValues( "HardpointSiege", 0.05, 0.05 )
+	ScoreEvent_SetEarnMeterValues( "HardpointSnipe", 0.05, 0.05 )
 }
 
 void function GamemodeCP_OnPlayerKilled(entity victim, entity attacker, var damageInfo)
@@ -127,7 +129,7 @@ void function GamemodeCP_OnPlayerKilled(entity victim, entity attacker, var dama
 	else if((victimCP.hardpoint!=null))//siege or snipe
 	{
 
-		if(Distance(victim.GetOrigin(),attacker.GetOrigin())>=1875)//1875 inches(units) are 47.625 meters
+		if(Distance(victim.GetOrigin(),attacker.GetOrigin())>=HARDPOINT_RANGED_ASSAULT_DIST)//1875 inches(units) are 47.625 meters
 		{
 			AddPlayerScore( attacker , "HardpointSnipe", victim )
 			attacker.AddToPlayerGameStat(PGS_ASSAULT_SCORE,POINTVALUE_HARDPOINT_SNIPE)
@@ -142,9 +144,11 @@ void function GamemodeCP_OnPlayerKilled(entity victim, entity attacker, var dama
 	else if(attackerCP.hardpoint!=null)//Perimeter Defense
 	{
 		if(attackerCP.hardpoint.GetTeam()==attacker.GetTeam())
+		{
 			AddPlayerScore( attacker , "HardpointPerimeterDefense", victim)
 			attacker.AddToPlayerGameStat(PGS_DEFENSE_SCORE,POINTVALUE_HARDPOINT_PERIMETER_DEFENSE)
 			UpdatePlayerScoreForChallenge(attacker,0,POINTVALUE_HARDPOINT_PERIMETER_DEFENSE)
+		}
 	}
 
 	foreach(CP_PlayerStruct player in file.players) //Reset Victim Holdtime Counter
@@ -163,7 +167,7 @@ void function removePlayerFromCapperArray_threaded(array<entity> capperArray,ent
 
 void function RateSpawnpoints_CP( int checkClass, array<entity> spawnpoints, int team, entity player )
 {
-	if ( HasSwitchedSides() )
+	if ( IsSwitchSidesBased() && HasSwitchedSides() == 1 )
 		team = GetOtherTeam( team )
 
 	// check hardpoints, determine which ones we own
@@ -303,7 +307,7 @@ void function CapturePointForTeam(HardpointStruct hardpoint, int Team)
 	SetHardpointState(hardpoint,CAPTURE_POINT_STATE_CAPTURED)
 	SetTeam( hardpoint.hardpoint, Team )
 	SetTeam( hardpoint.prop, Team )
-	EmitSoundOnEntityToTeamExceptPlayer( hardpoint.hardpoint, "hardpoint_console_captured", Team, null )
+	EmitSoundOnEntityToTeam( hardpoint.hardpoint, "hardpoint_console_captured", Team )
 	GamemodeCP_VO_Captured( hardpoint.hardpoint )
 
 	array<entity> allCappers
@@ -315,13 +319,21 @@ void function CapturePointForTeam(HardpointStruct hardpoint, int Team)
 		if ( !IsValid( player ) )
 			continue
 		if(player.IsPlayer()){
-			AddPlayerScore(player,"ControlPointCapture")
+			AddPlayerScore(player,"ControlPointCapture", player)
 			player.AddToPlayerGameStat(PGS_ASSAULT_SCORE,POINTVALUE_HARDPOINT_CAPTURE)
 			UpdatePlayerScoreForChallenge(player,POINTVALUE_HARDPOINT_CAPTURE,0)
 			if ( player.GetTeam() == Team )
 				Matchmaker_OnPointCaptured( player )
 		}
 	}
+}
+
+void function NeutralizeHardPoint( HardpointStruct hardpoint )
+{
+	EmitSoundOnEntityToTeam( hardpoint.hardpoint, "hardpoint_console_nuetral", GetOtherTeam( hardpoint.hardpoint.GetTeam() ) )
+	SetHardpointState( hardpoint, CAPTURE_POINT_STATE_UNASSIGNED )
+	SetTeam( hardpoint.hardpoint, TEAM_UNASSIGNED )
+	SetTeam( hardpoint.prop, TEAM_UNASSIGNED )
 }
 
 void function GamemodeCP_InitPlayer(entity player)
@@ -399,13 +411,13 @@ void function PlayerThink(CP_PlayerStruct player)
 						player.timeOnPoints[index] -= 10
 						if(GetHardpointState(hardpoint)==CAPTURE_POINT_STATE_AMPED)
 						{
-							AddPlayerScore(player.player,"ControlPointAmpedHold")
+							AddPlayerScore(player.player,"ControlPointAmpedHold", player.player)
 							player.player.AddToPlayerGameStat( PGS_DEFENSE_SCORE, POINTVALUE_HARDPOINT_AMPED_HOLD )
 							UpdatePlayerScoreForChallenge(player.player,0,POINTVALUE_HARDPOINT_AMPED_HOLD)
 						}
 						else
 						{
-							AddPlayerScore(player.player,"ControlPointHold")
+							AddPlayerScore(player.player,"ControlPointHold", player.player)
 							player.player.AddToPlayerGameStat( PGS_DEFENSE_SCORE, POINTVALUE_HARDPOINT_HOLD )
 							UpdatePlayerScoreForChallenge(player.player,0,POINTVALUE_HARDPOINT_HOLD)
 						}
@@ -454,6 +466,16 @@ void function HardpointThink( HardpointStruct hardpoint )
 	float lastTime = Time()
 	float lastScoreTime = Time()
 	bool hasBeenAmped = false
+
+	// for maps running no-intro, reassign cappers already in trigger before game starts
+	if ( IsValid( hardpoint.trigger ) )
+	{
+		array<entity> touchingEnts = GetAllEntitiesInTrigger( hardpoint.trigger )
+		foreach ( entity ent in touchingEnts )
+			OnHardpointEntered( hardpoint.trigger, ent )
+	}
+
+	EmitSoundOnEntity( hardpointEnt, "hardpoint_console_idle" )
 
 	WaitFrame() // wait a frame so deltaTime is never zero
 
@@ -572,10 +594,10 @@ void function HardpointThink( HardpointStruct hardpoint )
 					thread PlayAnim( hardpoint.prop, "mh_active_2_inactive" )
 				SetHardpointState(hardpoint,CAPTURE_POINT_STATE_CAPTURED) // unamp
 			}
-			if(GetHardpointCaptureProgress(hardpoint)<=0.0)
+			if(GetHardpointCaptureProgress(hardpoint)<=0.0) // neutralize
 			{
-				SetHardpointCaptureProgress(hardpoint,1.0)
-				CapturePointForTeam(hardpoint,cappingTeam)
+				SetHardpointCaptureProgress(hardpoint,0.0)
+				NeutralizeHardPoint( hardpoint )
 				hasBeenAmped = false
 			}
 		}
@@ -614,7 +636,8 @@ void function HardpointThink( HardpointStruct hardpoint )
 								continue
 							if(player.IsPlayer())
 							{
-								AddPlayerScore(player,"ControlPointAmped")
+								EmitHardPointCapturingSound( hardpoint, player )
+								AddPlayerScore(player,"ControlPointAmped", player)
 								player.AddToPlayerGameStat(PGS_DEFENSE_SCORE,POINTVALUE_HARDPOINT_AMPED)
 								UpdatePlayerScoreForChallenge(player,0,POINTVALUE_HARDPOINT_AMPED)
 							}
@@ -636,13 +659,13 @@ void function HardpointThink( HardpointStruct hardpoint )
 		for ( int i = hardpoint.imcCappers.len() - 1; i >= 0; i-- )
 		{
 			entity player = hardpoint.imcCappers[i]
-			if ( !IsValid( player ) || DistanceSqr( player.GetOrigin(), hardpointEnt.GetOrigin() ) > 1200000 )
+			if ( !IsValid( player ) || ( IsValid( hardpoint.trigger ) && Distance2D( player.GetOrigin(), hardpoint.trigger.GetOrigin() ) > 2000 ) )
 				hardpoint.imcCappers.remove( i )
 		}
 		for ( int i = hardpoint.militiaCappers.len() - 1; i >= 0; i-- )
 		{
 			entity player = hardpoint.militiaCappers[i]
-			if ( !IsValid( player ) || DistanceSqr( player.GetOrigin(), hardpointEnt.GetOrigin() ) > 1200000 )
+			if ( !IsValid( player ) || ( IsValid( hardpoint.trigger ) && Distance2D( player.GetOrigin(), hardpoint.trigger.GetOrigin() ) > 2000 ) )
 				hardpoint.militiaCappers.remove( i )
 		}
 
@@ -699,15 +722,38 @@ void function OnHardpointEntered( entity trigger, entity player )
 		return
 
 	if ( team == TEAM_IMC )
-		hardpoint.imcCappers.append( player )
+	{
+		if ( !hardpoint.imcCappers.contains( player ) )
+			hardpoint.imcCappers.append( player )
+	}
 	else
-		hardpoint.militiaCappers.append( player )
+	{
+		if ( !hardpoint.militiaCappers.contains( player ) )
+			hardpoint.militiaCappers.append( player )
+	}
+	EmitHardPointCapturingSound( hardpoint, player )
+	PlayFactionDialogueToPlayer( "amphp_friendlyCapping" + GetHardpointGroup( hardpoint.hardpoint ), player )
 	foreach(CP_PlayerStruct playerStruct in file.players)
 		if(playerStruct.player == player)
 		{
 			playerStruct.isOnHardpoint = true
 			player.SetPlayerNetInt( "playerHardpointID", hardpoint.hardpoint.GetHardpointID() )
 		}
+}
+
+void function EmitHardPointCapturingSound( HardpointStruct hardpoint, entity player )
+{
+	StopHardPointCapturingSound( player )
+	if ( GetHardpointState( hardpoint ) == CAPTURE_POINT_STATE_AMPED )
+		EmitSoundOnEntityOnlyToPlayer( player, player, "Hardpoint_Amped_ProgressBar" )
+	else
+		EmitSoundOnEntityOnlyToPlayer( player, player, "Hardpoint_ProgressBar" )
+}
+
+void function StopHardPointCapturingSound( entity player )
+{
+	StopSoundOnEntity( player, "Hardpoint_Amped_ProgressBar" )
+	StopSoundOnEntity( player, "Hardpoint_ProgressBar" )
 }
 
 void function OnHardpointLeft( entity trigger, entity player )
@@ -725,6 +771,7 @@ void function OnHardpointLeft( entity trigger, entity player )
 
 	FindAndRemove( hardpoint.imcCappers, player )
 	FindAndRemove( hardpoint.militiaCappers, player )
+	StopHardPointCapturingSound( player )
 	foreach(CP_PlayerStruct playerStruct in file.players)
 		if(playerStruct.player == player)
 		{

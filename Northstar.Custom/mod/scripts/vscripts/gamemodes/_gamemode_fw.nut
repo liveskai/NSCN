@@ -14,8 +14,20 @@ global function FW_IsPlayerInFriendlyTerritory
 global function FW_IsPlayerInEnemyTerritory
 
 // Callbacks for mods to reduce harvester damage of modded weapons
+global function FW_Harvester_AddFinalDamageCallback
+global function FW_Harvester_RemoveFinalDamageCallback
+global function FW_Harvester_AddPostDamageCallback
+global function FW_Harvester_RemovePostDamageCallback
+
 global function FW_AddHarvesterDamageSourceModifier
 global function FW_RemoveHarvesterDamageSourceModifier
+
+// Callbacks for mods to reduce turret damage of modded weapons
+global function FW_Turret_AddFinalDamageCallback
+global function FW_Turret_RemoveFinalDamageCallback
+
+global function FW_AddTurretDamageSourceModifier
+global function FW_RemoveTurretDamageSourceModifier
 
 // you need to deal this much damage to trigger "FortWarTowerDamage" score event
 const int FW_HARVESTER_DAMAGE_SEGMENT = 5250
@@ -107,6 +119,14 @@ struct
     
 	// this is for saving territory's connecting time, try not to make faction dialogues play together
 	table< int, float > teamTerrLastConnectTime // team, time
+
+	// damage callbacks
+	array<void functionref( entity, var )> harvesterFinalDamageCallbacks
+	array<void functionref( entity, var )> harvesterPostDamageCallbacks
+	array<void functionref( entity, var )> turretFinalDamageCallbacks
+
+	// Stores damage source IDs and the modifier applied to them when they damage a turret
+	table< int, float > turretDamageSourceMods
 	
 	// unused
 	array<entity> etitaninmlt
@@ -141,6 +161,7 @@ void function GamemodeFW_Init()
 	AddCallback_OnTitanBecomesPilot( OnFWTitanBecomesPilot )
 
 	ScoreEvent_SetupEarnMeterValuesForMixedModes()
+	InitFWScoreEvents()
 	SetRecalculateRespawnAsTitanStartPointCallback( FW_ForcedTitanStartPoint )
 	SetRecalculateTitanReplacementPointCallback( FW_ReCalculateTitanReplacementPoint )
 	SetRequestTitanAllowedCallback( FW_RequestTitanAllowed )
@@ -249,7 +270,7 @@ void function RateSpawnpointsTitan_FW( int checkClass, array<entity> spawnpoints
 
 void function RateSpawnpoints_FW( array<entity> startSpawns, int checkClass, array<entity> spawnpoints, int team, entity player )
 {
-	if ( HasSwitchedSides() )
+	if ( IsSwitchSidesBased() && HasSwitchedSides() == 1 )
 		team = GetOtherTeam( team )
 
 	// average out startspawn positions
@@ -295,10 +316,12 @@ void function RateSpawnpoints_FW( array<entity> startSpawns, int checkClass, arr
 
 void function OnFWGamePrematch()
 {
-	InitFWScoreEvents()
 	FW_createHarvester()
 	InitFWCampSites()
 	InitCampSpawnerLevel()
+
+	InitDefaultHarvesterDamageCallbacks()
+	InitDefaultTurretDamageCallbacks()
 }
 
 void function OnFWGamePlaying()
@@ -458,7 +481,7 @@ bool function TryFWTerritoryDialogue( entity territory, entity player )
 
 	// the territory trigger will only save players and titans
 	array<entity> allEntsInside = GetAllEntitiesInTrigger( territory )
-	allEntsInside.removebyvalue( null ) // since we're using a fake trigger, need to check this
+	ArrayRemoveInvalid( allEntsInside ) // since we're using a fake trigger, need to check this
 	array<entity> friendliesInside // this means territory's friendly team
 	array<entity> enemiesInside // this means territory's enemy team
 	array<entity> enemyTitansInside
@@ -1345,8 +1368,8 @@ void function FWAreaThreatLevelThink_Threaded()
 		// check threats
 		array<entity> imcEntArray = GetAllEntitiesInTrigger( imcTerritory )
 		array<entity> mltEntArray = GetAllEntitiesInTrigger( mltTerritory )
-		imcEntArray.removebyvalue( null ) // since we're using a fake trigger, need to check this
-		mltEntArray.removebyvalue( null )
+		ArrayRemoveInvalid( imcEntArray ) // since we're using a fake trigger, need to check this
+		ArrayRemoveInvalid( mltEntArray )
 		foreach( entity ent in imcEntArray )
 		{
 			//print( ent )
@@ -1403,7 +1426,7 @@ void function OnFWTurretSpawned( entity turret )
 {
 	turret.EnableTurret() // always enabled
 	SetDefaultMPEnemyHighlight( turret ) // for sonar highlights to work
-	AddEntityCallback_OnDamaged( turret, OnMegaTurretDamaged )
+	AddEntityCallback_OnFinalDamaged( turret, OnMegaTurretFinalDamaged )
 	thread FWTurretHighlightThink( turret )
 }
 
@@ -1456,13 +1479,49 @@ entity function FW_ReplaceMegaTurret( entity perviousTurret )
 	return turret
 }
 
+// damage callbacks
+void function FW_Turret_AddFinalDamageCallback( void functionref( entity turret, var damageInfo ) callbackFunc )
+{
+	if ( !( file.turretFinalDamageCallbacks.contains( callbackFunc ) ) )
+		file.turretFinalDamageCallbacks.append( callbackFunc )
+}
+
+void function FW_Turret_RemoveFinalDamageCallback( void functionref( entity turret, var damageInfo ) callbackFunc )
+{
+	if ( file.turretFinalDamageCallbacks.contains( callbackFunc ) )
+		file.turretFinalDamageCallbacks.fastremovebyvalue( callbackFunc )
+}
+
+void function FW_AddTurretDamageSourceModifier( int id, float mod )
+{
+	if ( !( id in file.turretDamageSourceMods ) )
+		file.turretDamageSourceMods[id] <- 1.0
+
+	file.turretDamageSourceMods[id] *= mod
+}
+
+void function FW_RemoveTurretDamageSourceModifier( int id, float mod )
+{
+	if ( !( id in file.turretDamageSourceMods ) )
+		return
+
+	file.turretDamageSourceMods[id] /= mod
+
+	if ( file.turretDamageSourceMods[id] == 1.0 )
+		delete file.turretDamageSourceMods[id]
+}
+
 // avoid notifications overrides itself
 const float TURRET_NOTIFICATION_DEBOUNCE = 10.0
 
-void function OnMegaTurretDamaged( entity turret, var damageInfo )
+void function OnMegaTurretFinalDamaged( entity turret, var damageInfo )
 {
 	int damageSourceID = DamageInfo_GetDamageSourceIdentifier( damageInfo )
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
+	// run callbacks
+	foreach ( void functionref( entity, var ) callbackFunc in file.turretFinalDamageCallbacks )
+		callbackFunc( turret, damageInfo )
+	// get modified damage
 	float damageAmount = DamageInfo_GetDamage( damageInfo )
 	int scriptType = DamageInfo_GetCustomDamageType( damageInfo )
 	int turretTeam = turret.GetTeam()
@@ -1484,21 +1543,13 @@ void function OnMegaTurretDamaged( entity turret, var damageInfo )
 					attacker.s.lastTurretNotifyTime = Time()
 				}
 			}
-			DamageInfo_SetDamage( damageInfo, turret.GetShieldHealth() ) // destroy shields
+			DamageInfo_SetDamage( damageInfo, turret.GetShieldHealth() ) // only try to damage shields, never damage health
 			return
 		}
 	}
 
 	// successfully damaged turret
 	turret.s.lastDamagedTime = Time()
-
-	if ( damageSourceID == eDamageSourceId.mp_titanweapon_heat_shield ||
-	damageSourceID == eDamageSourceId.mp_titanweapon_meteor_thermite ||
-	damageSourceID == eDamageSourceId.mp_titanweapon_flame_wall ||
-	damageSourceID == eDamageSourceId.mp_titanability_slow_trap ||
-	damageSourceID == eDamageSourceId.mp_titancore_flame_wave_secondary
-	) // scorch's thermite damages
-		DamageInfo_SetDamage( damageInfo, DamageInfo_GetDamage( damageInfo )/2 ) // nerf scorch
 
 	// faction dialogue
 	damageAmount = DamageInfo_GetDamage( damageInfo )
@@ -1507,6 +1558,47 @@ void function OnMegaTurretDamaged( entity turret, var damageInfo )
 		if( GamePlayingOrSuddenDeath() )
 			PlayFactionDialogueToTeam( "fortwar_turretDestroyedFriendly", turretTeam )
 	}
+}
+
+void function InitDefaultTurretDamageCallbacks()
+{
+	FW_Turret_AddFinalDamageCallback( TurretDamageModifier )
+}
+
+const float TURRET_NUKE_DAMAGE_FRAC = 0.0 // for nuke titans. normally player titan nuke won't do any damage because the nuke damage attacker is player, but player is no longer a titan. just for handling sometimes player nuke then disconnect
+const float TURRET_DOT_DAMAGE_FRAC = 0.5 // mostly for scorch and cluster missile, they're very effective against non-moving targets
+const float TURRET_LOCKON_DAMAGE_FRAC = 0.75 // mostly for tone, their lock on damage is easy to apply to non-moving targets
+
+void function TurretDamageModifier( entity turret, var damageInfo )
+{
+	int damageSourceID = DamageInfo_GetDamageSourceIdentifier( damageInfo )
+
+	switch ( damageSourceID )
+	{
+		// nuke
+		case eDamageSourceId.damagedef_nuclear_core:
+			DamageInfo_ScaleDamage( damageInfo, TURRET_NUKE_DAMAGE_FRAC )
+			break
+
+		// damage over time
+		case eDamageSourceId.mp_titanweapon_dumbfire_rockets:
+		case eDamageSourceId.mp_titanweapon_heat_shield:
+		case eDamageSourceId.mp_titanweapon_meteor_thermite:
+		case eDamageSourceId.mp_titanweapon_flame_wall:
+		case eDamageSourceId.mp_titanability_slow_trap:
+		case eDamageSourceId.mp_titancore_flame_wave_secondary:
+			DamageInfo_ScaleDamage( damageInfo, TURRET_DOT_DAMAGE_FRAC )
+			break
+
+		// lockon damage
+		case eDamageSourceId.mp_titanweapon_tracker_rockets:
+			DamageInfo_ScaleDamage( damageInfo, TURRET_LOCKON_DAMAGE_FRAC )
+			break
+	}
+
+	// run modded weapon damage modifiers
+	if ( damageSourceID in file.turretDamageSourceMods )
+		DamageInfo_ScaleDamage( damageInfo, file.turretDamageSourceMods[ damageSourceID ] )
 }
 
 void function InitTurretSettings()
@@ -1746,58 +1838,71 @@ entity function FW_GetTeamHarvesterProp( int team )
 
 void function FW_createHarvester()
 {
-	// imc havester spawn
+	// imc harvester spawn
 	fw_harvesterImc = SpawnHarvester( file.harvesterImc_info.GetOrigin(), file.harvesterImc_info.GetAngles(), GetCurrentPlaylistVarInt( "fw_harvester_health", FW_DEFAULT_HARVESTER_HEALTH ), GetCurrentPlaylistVarInt( "fw_harvester_shield", FW_DEFAULT_HARVESTER_SHIELD ), TEAM_IMC )
-	fw_harvesterImc.harvester.SetArmorType( ARMOR_TYPE_HEAVY )
-	fw_harvesterImc.harvester.Minimap_SetAlignUpright( true )
-	fw_harvesterImc.harvester.Minimap_AlwaysShow( TEAM_IMC, null )
-	fw_harvesterImc.harvester.Minimap_AlwaysShow( TEAM_MILITIA, null )
-	fw_harvesterImc.harvester.Minimap_SetHeightTracking( true )
-	fw_harvesterImc.harvester.Minimap_SetZOrder( MINIMAP_Z_OBJECT )
-	fw_harvesterImc.harvester.Minimap_SetCustomState( eMinimapObject_prop_script.FD_HARVESTER )
-	AddEntityCallback_OnFinalDamaged( fw_harvesterImc.harvester, OnHarvesterDamaged )
-	AddEntityCallback_OnPostDamaged( fw_harvesterImc.harvester, OnHarvesterPostDamaged )
-	
-	// imc havester settings
-	// don't set this, or sonar pulse will try to find it and failed to set highlight
-	//fw_harvesterMlt.harvester.SetScriptName("fw_team_tower")
+	FW_SetupHarvesterForTeam( fw_harvesterImc.harvester, TEAM_IMC )
 	file.harvesters.append(fw_harvesterImc)
-	entity trackerImc = GetAvailableBaseLocationTracker()
-	trackerImc.SetOwner( fw_harvesterImc.harvester )
-	DispatchSpawn( trackerImc )
-	SetLocationTrackerRadius( trackerImc, 1 ) // whole map
 
 	// scores starts from 100, TeamScore means harvester health; TeamScore2 means shield bar
-	GameRules_SetTeamScore( TEAM_MILITIA , 100 )
-	GameRules_SetTeamScore2( TEAM_MILITIA , 100 )
+	GameRules_SetTeamScore( TEAM_IMC, 100 )
+	GameRules_SetTeamScore2( TEAM_IMC, 100 )
 
 
-	// mlt havester spawn
+	// mlt harvester spawn
 	fw_harvesterMlt = SpawnHarvester( file.harvesterMlt_info.GetOrigin(), file.harvesterMlt_info.GetAngles(), GetCurrentPlaylistVarInt( "fw_harvester_health", FW_DEFAULT_HARVESTER_HEALTH ), GetCurrentPlaylistVarInt( "fw_harvester_shield", FW_DEFAULT_HARVESTER_SHIELD ), TEAM_MILITIA )
-	fw_harvesterMlt.harvester.SetArmorType( ARMOR_TYPE_HEAVY )
-	fw_harvesterMlt.harvester.Minimap_SetAlignUpright( true )
-	fw_harvesterMlt.harvester.Minimap_AlwaysShow( TEAM_IMC, null )
-	fw_harvesterMlt.harvester.Minimap_AlwaysShow( TEAM_MILITIA, null )
-	fw_harvesterMlt.harvester.Minimap_SetHeightTracking( true )
-	fw_harvesterMlt.harvester.Minimap_SetZOrder( MINIMAP_Z_OBJECT )
-	fw_harvesterMlt.harvester.Minimap_SetCustomState( eMinimapObject_prop_script.FD_HARVESTER )
-	AddEntityCallback_OnFinalDamaged( fw_harvesterMlt.harvester, OnHarvesterDamaged )
-	AddEntityCallback_OnPostDamaged( fw_harvesterMlt.harvester, OnHarvesterPostDamaged )
-
-	// mlt havester settings
-	// don't set this, or sonar pulse will try to find it and failed to set highlight
-	//fw_harvesterImc.harvester.SetScriptName("fw_team_tower")
+	FW_SetupHarvesterForTeam( fw_harvesterMlt.harvester, TEAM_MILITIA )
 	file.harvesters.append(fw_harvesterMlt)
-	entity trackerMlt = GetAvailableBaseLocationTracker()
-	trackerMlt.SetOwner( fw_harvesterMlt.harvester )
-	DispatchSpawn( trackerMlt )
-	SetLocationTrackerRadius( trackerMlt, 1 ) // whole map
 
 	// scores starts from 100, TeamScore means harvester health; TeamScore2 means shield bar
-	GameRules_SetTeamScore( TEAM_IMC , 100 )
-	GameRules_SetTeamScore2( TEAM_IMC , 100 )
+	GameRules_SetTeamScore( TEAM_MILITIA, 100 )
+	GameRules_SetTeamScore2( TEAM_MILITIA, 100 )
+}
 
-	InitHarvesterDamageMods()
+void function FW_SetupHarvesterForTeam( entity harvester, int team )
+{
+	// map settings
+	harvester.Minimap_SetAlignUpright( true )
+	harvester.Minimap_AlwaysShow( TEAM_IMC, null )
+	harvester.Minimap_AlwaysShow( TEAM_MILITIA, null )
+	harvester.Minimap_SetHeightTracking( true )
+	harvester.Minimap_SetZOrder( MINIMAP_Z_OBJECT )
+	harvester.Minimap_SetCustomState( eMinimapObject_prop_script.FD_HARVESTER )
+	// damage settings
+	harvester.SetArmorType( ARMOR_TYPE_HEAVY ) // it will take heavy armor damages
+	AddEntityCallback_OnFinalDamaged( harvester, OnHarvesterFinalDamaged )
+	AddEntityCallback_OnPostDamaged( harvester, OnHarvesterPostDamaged )
+
+	// harvester settings
+	// don't set fw_team_tower scriptname, or sonar pulse will try to find it and fail to set highlight
+	entity tracker = GetAvailableBaseLocationTracker()
+	tracker.SetOwner( harvester )
+	DispatchSpawn( tracker )
+	SetLocationTrackerRadius( tracker, 1 ) // whole map
+}
+
+// damage callbacks
+void function FW_Harvester_AddFinalDamageCallback( void functionref( entity harvester, var damageInfo ) callbackFunc )
+{
+	if ( !( file.harvesterFinalDamageCallbacks.contains( callbackFunc ) ) )
+		file.harvesterFinalDamageCallbacks.append( callbackFunc )
+}
+
+void function FW_Harvester_RemoveFinalDamageCallback( void functionref( entity harvester, var damageInfo ) callbackFunc )
+{
+	if ( file.harvesterFinalDamageCallbacks.contains( callbackFunc ) )
+		file.harvesterFinalDamageCallbacks.fastremovebyvalue( callbackFunc )
+}
+
+void function FW_Harvester_AddPostDamageCallback( void functionref( entity harvester, var damageInfo ) callbackFunc )
+{
+	if ( !( file.harvesterPostDamageCallbacks.contains( callbackFunc ) ) )
+		file.harvesterPostDamageCallbacks.append( callbackFunc )
+}
+
+void function FW_Harvester_RemovePostDamageCallback( void functionref( entity harvester, var damageInfo ) callbackFunc )
+{
+	if ( file.harvesterPostDamageCallbacks.contains( callbackFunc ) )
+		file.harvesterPostDamageCallbacks.fastremovebyvalue( callbackFunc )
 }
 
 void function FW_AddHarvesterDamageSourceModifier( int id, float mod )
@@ -1819,34 +1924,7 @@ void function FW_RemoveHarvesterDamageSourceModifier( int id, float mod )
 		delete file.harvesterDamageSourceMods[id]
 }
 
-void function InitHarvesterDamageMods()
-{
-	// Damage balancing
-	const float CORE_DAMAGE_FRAC = 0.67
-	const float NUKE_EJECT_DAMAGE_FRAC = 0.25
-	const float DOT_DAMAGE_FRAC = 0.5
-
-	// Core balancing
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titancore_laser_cannon, CORE_DAMAGE_FRAC )
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titancore_salvo_core, CORE_DAMAGE_FRAC )
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titanweapon_flightcore_rockets, CORE_DAMAGE_FRAC )
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titancore_shift_core, CORE_DAMAGE_FRAC )
-	// Flame Core is not included since its single target damage is low compared to the others
-
-	// Nuke eject balancing
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.damagedef_nuclear_core, NUKE_EJECT_DAMAGE_FRAC )
-
-	// Damage over time balancing
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titanweapon_dumbfire_rockets, DOT_DAMAGE_FRAC )
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titanweapon_meteor_thermite, DOT_DAMAGE_FRAC )
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titanweapon_flame_wall, DOT_DAMAGE_FRAC )
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titanability_slow_trap, DOT_DAMAGE_FRAC )
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titancore_flame_wave_secondary, DOT_DAMAGE_FRAC )
-	FW_AddHarvesterDamageSourceModifier( eDamageSourceId.mp_titanweapon_heat_shield, DOT_DAMAGE_FRAC )
-}
-
-// this function can't handle specific damageSourceID, such as plasma railgun, but is the best to scale both shield and health damage
-void function OnHarvesterDamaged( entity harvester, var damageInfo )
+void function OnHarvesterFinalDamaged( entity harvester, var damageInfo )
 {
 	if ( !IsValid( harvester ) )
 		return
@@ -1868,14 +1946,17 @@ void function OnHarvesterDamaged( entity harvester, var damageInfo )
 
 	int friendlyTeam = harvester.GetTeam()
 	int enemyTeam = GetOtherTeam( friendlyTeam )
-	int damageSourceID = DamageInfo_GetDamageSourceIdentifier( damageInfo )
 		
-	HarvesterStruct harvesterstruct // current harveter's struct
+	HarvesterStruct harvesterstruct // current harvester's struct
 	if( friendlyTeam == TEAM_MILITIA )
 		harvesterstruct = fw_harvesterMlt
 	if( friendlyTeam == TEAM_IMC )
 		harvesterstruct = fw_harvesterImc
 
+	// run damage callbacks
+	foreach ( void functionref( entity, var ) callbackFunc in file.harvesterFinalDamageCallbacks )
+		callbackFunc( harvester, damageInfo )
+	// get modified damage
 	float damageAmount = DamageInfo_GetDamage( damageInfo )
 	if((harvester.GetShieldHealth()-damageAmount)<0)
 	{
@@ -1889,11 +1970,8 @@ void function OnHarvesterDamaged( entity harvester, var damageInfo )
 
 	// always reset harvester's recharge delay
 	harvesterstruct.lastDamage = Time()
-
-	// Should be moved to a final damage callback once those are added
-	if ( damageSourceID in file.harvesterDamageSourceMods )
-		DamageInfo_ScaleDamage( damageInfo, file.harvesterDamageSourceMods[ damageSourceID ] )
 }
+
 void function OnHarvesterPostDamaged( entity harvester, var damageInfo )
 {
 	if ( !IsValid( harvester ) || harvester.GetHealth() <= 0 )
@@ -1907,6 +1985,10 @@ void function OnHarvesterPostDamaged( entity harvester, var damageInfo )
 	int damageSourceID = DamageInfo_GetDamageSourceIdentifier( damageInfo )
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
 	int scriptType = DamageInfo_GetCustomDamageType( damageInfo )
+	// run damage callbacks
+	foreach ( void functionref( entity, var ) callbackFunc in file.harvesterPostDamageCallbacks )
+		callbackFunc( harvester, damageInfo )
+	// get modified damage
 	float damageAmount = DamageInfo_GetDamage( damageInfo )
 
 	if(damageAmount == 0)
@@ -2019,6 +2101,63 @@ void function OnHarvesterPostDamaged( entity harvester, var damageInfo )
         GameRules_SetTeamScore2( friendlyTeam, 0 ) // force set score2 to 0( shield bar will empty )
         GameRules_SetTeamScore( friendlyTeam, 0 ) // force set score to 0( health 0% )
     }
+}
+
+void function InitDefaultHarvesterDamageCallbacks() // default damage modifier for harvester
+{
+	FW_Harvester_AddFinalDamageCallback( HarvesterDamageModifier )
+	FW_Harvester_AddPostDamageCallback( HarvesterPostDamageModifier )
+}
+
+// damage balancing
+const float HARVESTER_CORE_DAMAGE_FRAC = 0.67 // for core abilities that can deal large amount of damage to a non-moving target (laser core, flight core, salvo core, etc.)
+const float HARVESTER_NUKE_DAMAGE_FRAC = 0.0 // for nuke titans. normally player titan nuke won't do any damage because the nuke damage attacker is player, but player is no longer a titan. just for handling sometimes player nuke then disconnect
+const float HARVESTER_DOT_DAMAGE_FRAC = 0.5 // mostly for scorch and cluster missile, they're very effective against non-moving targets
+const float HARVESTER_LOCKON_DAMAGE_FRAC = 0.75 // mostly for tone, their lock on damage is easy to apply to non-moving targets
+
+void function HarvesterDamageModifier( entity harvester, var damageInfo )
+{
+	int damageSourceID = DamageInfo_GetDamageSourceIdentifier( damageInfo )
+
+	switch ( damageSourceID )
+	{
+		// core balancing
+		case eDamageSourceId.mp_titancore_laser_cannon:
+		case eDamageSourceId.mp_titancore_salvo_core:
+		case eDamageSourceId.mp_titanweapon_flightcore_rockets:
+		case eDamageSourceId.mp_titancore_shift_core:
+			DamageInfo_ScaleDamage( damageInfo, HARVESTER_CORE_DAMAGE_FRAC )
+			break
+
+		// nuke
+		case eDamageSourceId.damagedef_nuclear_core:
+			DamageInfo_ScaleDamage( damageInfo, HARVESTER_NUKE_DAMAGE_FRAC )
+			break
+
+		// damage over time
+		case eDamageSourceId.mp_titanweapon_dumbfire_rockets:
+		case eDamageSourceId.mp_titanweapon_heat_shield:
+		case eDamageSourceId.mp_titanweapon_meteor_thermite:
+		case eDamageSourceId.mp_titanweapon_flame_wall:
+		case eDamageSourceId.mp_titanability_slow_trap:
+		case eDamageSourceId.mp_titancore_flame_wave_secondary:
+			DamageInfo_ScaleDamage( damageInfo, HARVESTER_DOT_DAMAGE_FRAC )
+			break
+
+		// lockon damage
+		case eDamageSourceId.mp_titanweapon_tracker_rockets:
+			DamageInfo_ScaleDamage( damageInfo, HARVESTER_LOCKON_DAMAGE_FRAC )
+			break
+	}
+
+	// run modded weapon damage modifiers
+	if ( damageSourceID in file.harvesterDamageSourceMods )
+		DamageInfo_ScaleDamage( damageInfo, file.harvesterDamageSourceMods[ damageSourceID ] )
+}
+
+void function HarvesterPostDamageModifier( entity harvester, var damageInfo )
+{
+	// not implemented yet
 }
 
 void function HarvesterThink( HarvesterStruct fw_harvester )

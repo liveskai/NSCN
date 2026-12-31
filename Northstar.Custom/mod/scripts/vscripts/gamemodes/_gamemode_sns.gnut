@@ -27,6 +27,7 @@ void function SNS_Init()
 
 	AddCallback_OnPlayerKilled( OnPlayerKilled )
 	AddCallback_OnPlayerRespawned( OnPlayerRespawned )
+	AddCallback_OnPlayerGetsNewPilotLoadout( OnPlayerGetsNewPilotLoadout )
 	AddCallback_OnClientDisconnected(OnPlayerDisconnected)
 	AddCallback_GameStateEnter( eGameState.WinnerDetermined, OnWinnerDetermined )
 
@@ -59,7 +60,6 @@ void function OnPlayerKilled( entity victim, entity attacker, var damageInfo )
 {
 	if ( victim != attacker && victim.IsPlayer() && attacker.IsPlayer() && GetGameState() == eGameState.Playing )
 	{
-		SetRoundWinningKillReplayAttacker(attacker)
 		if ( DamageInfo_GetDamageSourceIdentifier( damageInfo ) == eDamageSourceId.mp_weapon_grenade_sonar || DamageInfo_GetDamageSourceIdentifier( damageInfo ) == eDamageSourceId.human_execution)
 		{
 			if (victim == GetWinningPlayer()) 
@@ -128,6 +128,23 @@ void function OnWinnerDetermined()
 
 void function OnPlayerRespawned( entity player )
 {
+	if (player == GetWinningPlayer())
+		SetHighlight( player )
+
+	thread OnPlayerRespawned_Threaded( player )
+}
+
+void function OnPlayerRespawned_Threaded( entity player )
+{
+	// bit of a hack, need to rework earnmeter code to have better support for completely disabling it
+	// rn though this just waits for earnmeter code to set the mode before we set it back
+	WaitFrame()
+	if ( IsValid( player ) )
+		PlayerEarnMeter_SetMode( player, eEarnMeterMode.DISABLED )
+}
+
+void function OnPlayerGetsNewPilotLoadout( entity player, PilotLoadoutDef p )
+{
 	foreach ( entity weapon in player.GetMainWeapons() )
 		player.TakeWeaponNow( weapon.GetWeaponClassName() )
 	
@@ -143,20 +160,6 @@ void function OnPlayerRespawned( entity player )
 	player.GiveOffhandWeapon( "melee_pilot_emptyhanded", OFFHAND_MELEE )
 	player.GiveOffhandWeapon( file.offhand_weapon, OFFHAND_RIGHT )
 	player.GiveOffhandWeapon( "mp_weapon_grenade_sonar", OFFHAND_LEFT )
-
-	if (player == GetWinningPlayer())
-		SetHighlight( player )
-
-	thread OnPlayerRespawned_Threaded( player )
-}
-
-void function OnPlayerRespawned_Threaded( entity player )
-{
-	// bit of a hack, need to rework earnmeter code to have better support for completely disabling it
-	// rn though this just waits for earnmeter code to set the mode before we set it back
-	WaitFrame()
-	if ( IsValid( player ) )
-		PlayerEarnMeter_SetMode( player, eEarnMeterMode.DISABLED )
 }
 
 entity function GetWinningPlayer() 

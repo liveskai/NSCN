@@ -37,7 +37,12 @@ const array<string> AT_DISABLE_SCOREEVENTS =
 const int   AT_AI_TEAM = TEAM_BOTH               // Allow AI to attack and be attacked by both player teams
 const float AT_FIRST_WAVE_START_DELAY = 10.0     // First wave has an extra delay before begining
 const float AT_WAVE_TRANSITION_DELAY = 5.0       // Time between each wave and banks opening/closing
+const float AT_WAVE_START_DELAY = 2.0            // Extra wait before we start a wave
 const float AT_WAVE_END_ANNOUNCEMENT_DELAY = 1.0 // Extra wait before announcing wave cleaned
+const float AT_BANK_OPENING_DELAY = 4.0
+
+// Spawn settings
+const float AT_CAMP_SPAWNPOINTS_SEARCH_RADIUS_SCALE = 0.5 // search spawnpoints in decreased percentage of camp's actual radius
 
 // Squad settings
 const int AT_DROPPOD_SQUADS_ALLOWED_ON_FIELD = 4 // default is 4 droppod squads on field, won't use if AT_USE_TOTAL_ALLOWED_ON_FIELD_CHECK turns on // TODO: verify this
@@ -79,8 +84,8 @@ const float AT_PLAYER_HUD_MESSAGE_COOLDOWN = 2.5
 // might teleport them into the map while trying to correct their position
 // This obviously breaks bounty hunt where the objective is to kill ALL ai
 // so we try to cleanup the camps after a set amount of time of inactivity
-const int   AT_CAMP_BORED_NPCS_LEFT_TO_START_CLEANUP = 3
-const float AT_CAMP_BORED_CLEANUP_WAIT = 60.0
+const int   AT_CAMP_BORED_NPCS_LEFT_TO_START_CLEANUP = 4
+const float AT_CAMP_BORED_CLEANUP_WAIT = 20.0
 struct 
 {
 	array<entity> banks 
@@ -107,13 +112,14 @@ void function GamemodeAt_Init()
 
 	// Set-up score callbacks
 	ScoreEvent_SetupEarnMeterValuesForMixedModes()
+	AT_ScoreEventsValueSetUp()
 	AddCallback_OnPlayerKilled( AT_PlayerOrNPCKilledScoreEvent )
 	AddCallback_OnNPCKilled( AT_PlayerOrNPCKilledScoreEvent )
 
 	// Set npc weapons
-	AiGameModes_SetNPCWeapons( "npc_soldier", [ "mp_weapon_rspn101", "mp_weapon_dmr", "mp_weapon_r97", "mp_weapon_lmg" ] )
+	AiGameModes_SetNPCWeapons( "npc_soldier", [ "mp_weapon_hemlok_smg", "mp_weapon_rspn101", "mp_weapon_lmg" ] )
 	AiGameModes_SetNPCWeapons( "npc_spectre", [ "mp_weapon_hemlok_smg", "mp_weapon_doubletake", "mp_weapon_mastiff" ] )
-	AiGameModes_SetNPCWeapons( "npc_stalker", [ "mp_weapon_hemlok_smg", "mp_weapon_lstar", "mp_weapon_mastiff" ] )
+	AiGameModes_SetNPCWeapons( "npc_stalker", [ "mp_weapon_hemlok_smg", "mp_weapon_doubletake", "mp_weapon_mastiff" ] )
 
 	// Gamestate callbacks
 	AddCallback_GameStateEnter( eGameState.Prematch, OnATGamePrematch )
@@ -139,7 +145,6 @@ void function RateSpawnpoints_AT( int checkclass, array<entity> spawnpoints, int
 
 void function OnATGamePrematch()
 {
-	AT_ScoreEventsValueSetUp()
 }
 
 void function OnATGamePlaying()
@@ -362,12 +367,14 @@ void function OnEntitiesDidLoad()
 					for ( int i = 0; i < 9; i++ )
 						campStruct.phaseAllowed.append( expect string( info_target.kv[ "phase_" + ( i + 1 ) ] ) == "1" )
 					
+					// scale down spawnpoint search radius
+					float spawnSearchRadius = campStruct.radius * AT_CAMP_SPAWNPOINTS_SEARCH_RADIUS_SCALE
 					// Get droppod spawns within the camp
 					foreach ( entity spawnpoint in SpawnPoints_GetDropPod() )
 					{
 						vector campPos = info_target.GetOrigin()
 						vector spawnPos = spawnpoint.GetOrigin()
-						if ( Distance( campPos, spawnPos ) < campStruct.radius )
+						if ( Distance( campPos, spawnPos ) < spawnSearchRadius )
 							campStruct.dropPodSpawnPoints.append( spawnpoint )
 					}
 					
@@ -376,7 +383,7 @@ void function OnEntitiesDidLoad()
 					{
 						vector campPos = info_target.GetOrigin()
 						vector spawnPos = spawnpoint.GetOrigin()
-						if ( Distance( campPos, spawnPos ) < campStruct.radius )
+						if ( Distance( campPos, spawnPos ) < spawnSearchRadius )
 							campStruct.titanSpawnPoints.append( spawnpoint )
 					}
 				
@@ -403,16 +410,17 @@ void function OnEntitiesDidLoad()
 
 void function AT_ScoreEventsValueSetUp()
 {
-	ScoreEvent_SetEarnMeterValues( "KillTitan", 0.10, 0.15 )
-	ScoreEvent_SetEarnMeterValues( "KillAutoTitan", 0.10, 0.15 )
-	ScoreEvent_SetEarnMeterValues( "AttritionTitanKilled", 0.10, 0.15 )
-	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.10, 0.10 )
-	ScoreEvent_SetEarnMeterValues( "AttritionPilotKilled", 0.10, 0.10 )
-	ScoreEvent_SetEarnMeterValues( "AttritionBossKilled", 0.10, 0.20 )
-	ScoreEvent_SetEarnMeterValues( "AttritionGruntKilled", 0.02, 0.02, 0.5 )
-	ScoreEvent_SetEarnMeterValues( "AttritionSpectreKilled", 0.02, 0.02, 0.5 )
-	ScoreEvent_SetEarnMeterValues( "AttritionStalkerKilled", 0.02, 0.02, 0.5 )
-	ScoreEvent_SetEarnMeterValues( "AttritionSuperSpectreKilled", 0.10, 0.10, 0.5 )
+	// override settings
+	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.10, 0.10, 0.5 ) // mostly never called cuz it's overwritten by AttritionPilotKilled
+
+	// BH specific
+	ScoreEvent_SetEarnMeterValues( "AttritionTitanKilled", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "AttritionPilotKilled", 0.10, 0.10, 0.5 )
+	ScoreEvent_SetEarnMeterValues( "AttritionBossKilled", 0.0, 0.0 ) // bounty boss is autotitan, add 0.0
+	ScoreEvent_SetEarnMeterValues( "AttritionGruntKilled", 0.02, 0.05, 0.4 )
+	ScoreEvent_SetEarnMeterValues( "AttritionSpectreKilled", 0.05, 0.050001, 0.4 ) // if set to "0.05, 0.05", will display as "9%"
+	ScoreEvent_SetEarnMeterValues( "AttritionStalkerKilled", 0.05, 0.050001, 0.4 ) // if set to "0.05, 0.05", will display as "9%"
+	ScoreEvent_SetEarnMeterValues( "AttritionSuperSpectreKilled", 0.15, 0.15, 0.67 )
 
 	// HACK
 	foreach ( string eventName in AT_ENABLE_SCOREEVENTS )
@@ -796,7 +804,7 @@ void function AT_GameLoop_Threaded()
 			}
 		}
 		
-		wait AT_WAVE_TRANSITION_DELAY
+		wait AT_WAVE_START_DELAY
 		
 		// Run the wave
 		thread AT_CampSpawnThink( waveId, isBossWave )
@@ -835,7 +843,7 @@ void function AT_GameLoop_Threaded()
 			)
 		}
 
-		wait AT_WAVE_TRANSITION_DELAY
+		wait AT_BANK_OPENING_DELAY
 		
 		// banking phase
 		SetGlobalNetBool( "preBankPhase", false )
@@ -1052,7 +1060,7 @@ void function CampProgressThink( int spawnId, int totalNPCsToSpawn )
 			foreach( int handle in file.campScriptEntArrays[spawnId] )
 			{
 				array<entity> entities = GetScriptManagedEntArray( handle )
-				entities.removebyvalue( null )
+				ArrayRemoveDead( entities )
 				foreach ( entity ent in entities )
 				{
 					if ( IsAlive( ent ) && ent.IsNPC() )
@@ -1378,7 +1386,7 @@ void function PlayerUploadingBonus_Threaded( entity bank, entity player )
 int function GetScriptManagedNPCArrayLength_Alive( int scriptManagerId )
 {
 	array<entity> entities = GetScriptManagedEntArray( scriptManagerId )
-	entities.removebyvalue( null )
+	ArrayRemoveDead( entities )
 	int npcsAlive = 0
 	foreach ( entity ent in entities )
 	{
@@ -1668,6 +1676,9 @@ void function AT_HandleBossTitanSpawn( entity titan, AT_WaveOrigin campData, int
 	// make minimap always show them and highlight them
 	titan.Minimap_AlwaysShow( TEAM_IMC, null )
 	titan.Minimap_AlwaysShow( TEAM_MILITIA, null )
+	// icon
+	titan.Minimap_SetCustomState( eMinimapObject_npc_titan.AT_BOUNTY_BOSS )
+	titan.Minimap_SetZOrder( MINIMAP_Z_OBJECT )
 	thread BountyBossHighlightThink( titan )
 
 	// set up titan-specific death callbacks, mark it as bounty boss

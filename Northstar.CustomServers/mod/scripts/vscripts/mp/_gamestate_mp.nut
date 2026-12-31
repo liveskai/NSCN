@@ -45,6 +45,7 @@ struct {
 	int numPlayersFullyConnected
 
 	bool hasSwitchedSides
+	bool enteredSuddenDeath = false
 
 	int announceRoundWinnerWinningSubstr
 	int announceRoundWinnerLosingSubstr
@@ -89,7 +90,6 @@ void function PIN_GameStart()
 	// called from InitGameState
 	//FlagInit( "ReadyToStartMatch" )
 
-	SetServerVar( "switchedSides", 0 )
 	SetServerVar( "winningTeam", -1 )
 
 	AddCallback_GameStateEnter( eGameState.WaitingForCustomStart, GameStateEnter_WaitingForCustomStart )
@@ -182,8 +182,8 @@ void function SetGameState( int newState )
 
 void function AddTeamScore( int team, int amount )
 {
-	GameRules_SetTeamScore( team, GameRules_GetTeamScore( team ) + amount )
-	GameRules_SetTeamScore2( team, GameRules_GetTeamScore2( team ) + amount )
+	if ( !GamePlayingOrSuddenDeath() )
+		return
 
 	int scoreLimit
 	if ( IsRoundBased() )
@@ -191,11 +191,27 @@ void function AddTeamScore( int team, int amount )
 	else
 		scoreLimit = GameMode_GetScoreLimit( GAMETYPE )
 
+	int maxScoreLimit = scoreLimit
+	if ( file.switchSidesBased && !file.hasSwitchedSides )
+		scoreLimit = ( scoreLimit + 1 ) / 2
+
 	int score = GameRules_GetTeamScore( team )
+	int newScore = score + amount
+	if ( !GameScore_AllowPointsOverLimit() && amount > 0 && newScore > scoreLimit )
+		newScore = score < scoreLimit ? scoreLimit : score
+	int fixedAmount = newScore - score
+
+	GameRules_SetTeamScore( team, score + fixedAmount )
+	GameRules_SetTeamScore2( team, GameRules_GetTeamScore2( team ) + fixedAmount )
+
+	score = GameRules_GetTeamScore( team )
 	if ( score >= scoreLimit || GetGameState() == eGameState.SuddenDeath )
-		SetWinner( team )
-	else if ( ( file.switchSidesBased && !file.hasSwitchedSides ) && score >= ( scoreLimit.tofloat() / 2.0 ) )
-		SetGameState( eGameState.SwitchingSides )
+	{
+		if ( file.switchSidesBased && !file.hasSwitchedSides && maxScoreLimit != scoreLimit && score < maxScoreLimit )
+			SetGameState( eGameState.SwitchingSides )
+		else
+			SetWinner( team )
+	}
 }
 
 void function AddTeamRoundScoreNoStateChange( int team, int amount = 1 )
@@ -289,6 +305,11 @@ bool function SpectatePlayerDuringPickLoadout()
 void function SetSwitchSidesBased( bool switchSides )
 {
 	file.switchSidesBased = switchSides
+
+	if ( switchSides )
+		SetServerVar( "switchedSides", 0 )
+	else
+		SetServerVar( "switchedSides", null )
 }
 
 void function SetSuddenDeathBased( bool suddenDeathBased )
@@ -535,7 +556,10 @@ void function GameStateEnter_Playing_Threaded()
 			if ( file.switchSidesBased && !file.hasSwitchedSides && !IsRoundBased() ) // in roundbased modes, we handle this in setwinner
 				SetGameState( eGameState.SwitchingSides )
 			else if ( file.suddenDeathBased && winningTeam == TEAM_UNASSIGNED ) // suddendeath if we draw and suddendeath is enabled and haven't switched sides
-				SetGameState( eGameState.SuddenDeath )
+			{
+				if ( CanGameProcessToSuddenDeath() )
+					SetGameState( eGameState.SuddenDeath )
+			}
 			else
 				SetWinner( winningTeam )
 		}
@@ -860,20 +884,136 @@ void function GameStateEnter_SuddenDeath()
 {
 	// disable respawns, suddendeath calling is done on a kill callback
 	SetRespawnsEnabled( false )
+	file.enteredSuddenDeath = true
 
-	// defensive fixes, so game won't stuck in SuddenDeath forever
-	bool mltElimited = false
-	bool imcElimited = false
-	if( GetPlayerArrayOfTeam_Alive( TEAM_MILITIA ).len() < 1 )
-		mltElimited = true
-	if( GetPlayerArrayOfTeam_Alive( TEAM_IMC ).len() < 1 )
-		imcElimited = true
-	if( mltElimited && imcElimited )
-		SetWinner( TEAM_UNASSIGNED )
-	else if( mltElimited )
-		SetWinner( TEAM_IMC )
-	else if( imcElimited )
-		SetWinner( TEAM_MILITIA )
+	// defensive fixes, so game won't stick in SuddenDeath forever
+	if ( SuddenDeathCheckTeamPlayers() )
+	{
+		foreach ( entity player in GetPlayerArray() )
+			PlaySuddenDeathDialogueBasedOnFaction( player )
+	}
+}
+
+bool function SuddenDeathCheckTeamPlayers()
+{
+	if ( IsFFAGame() )
+	{
+		array<int> teamsWithLivingPlayers
+		foreach ( entity player in GetPlayerArray_Alive() )
+		{
+			if ( !teamsWithLivingPlayers.contains( player.GetTeam() ) )
+				teamsWithLivingPlayers.append( player.GetTeam() )
+		}
+
+		if ( teamsWithLivingPlayers.len() == 1 )
+		{
+			SetWinner( teamsWithLivingPlayers[ 0 ], "#GAMEMODE_ENEMY_PILOTS_ELIMINATED", "#GAMEMODE_FRIENDLY_PILOTS_ELIMINATED" )
+			return false
+		}
+		else if ( teamsWithLivingPlayers.len() == 0 )
+		{
+			SetWinner( TEAM_UNASSIGNED )
+			return false
+		}
+	}
+	else
+	{
+		bool mltEliminated = GetPlayerArrayOfTeam_Alive( TEAM_MILITIA ).len() < 1
+		bool imcEliminated = GetPlayerArrayOfTeam_Alive( TEAM_IMC ).len() < 1
+
+		if ( mltEliminated && imcEliminated )
+		{
+			SetWinner( TEAM_UNASSIGNED )
+			return false
+		}
+		else if ( mltEliminated )
+		{
+			SetWinner( TEAM_IMC, "#GAMEMODE_ENEMY_PILOTS_ELIMINATED", "#GAMEMODE_FRIENDLY_PILOTS_ELIMINATED" )
+			return false
+		}
+		else if ( imcEliminated )
+		{
+			SetWinner( TEAM_MILITIA, "#GAMEMODE_ENEMY_PILOTS_ELIMINATED", "#GAMEMODE_FRIENDLY_PILOTS_ELIMINATED" )
+			return false
+		}
+	}
+
+	return true
+}
+
+bool function CanGameProcessToSuddenDeath()
+{
+	if ( IsFFAGame() )
+	{
+		array<int> teamsNotEmpty
+		foreach ( entity player in GetPlayerArray() )
+		{
+			if ( !teamsNotEmpty.contains( player.GetTeam() ) )
+				teamsNotEmpty.append( player.GetTeam() )
+		}
+
+		if ( teamsNotEmpty.len() == 1 )
+		{
+			SetWinner( teamsNotEmpty[ 0 ], "#GAMEMODE_ENEMY_PILOTS_ELIMINATED", "#GAMEMODE_FRIENDLY_PILOTS_ELIMINATED" )
+			return false
+		}
+		else if ( teamsNotEmpty.len() == 0 )
+		{
+			SetWinner( TEAM_UNASSIGNED )
+			return false
+		}
+	}
+	else
+	{
+		bool mltTeamEmpty = GetPlayerArrayOfTeam( TEAM_MILITIA ).len() < 1
+		bool imcTeamEmpty = GetPlayerArrayOfTeam( TEAM_IMC ).len() < 1
+
+		if ( mltTeamEmpty && imcTeamEmpty )
+		{
+			SetWinner( TEAM_UNASSIGNED )
+			return false
+		}
+		else if ( mltTeamEmpty )
+		{
+			SetWinner( TEAM_IMC, "#GAMEMODE_ENEMY_PILOTS_ELIMINATED", "#GAMEMODE_FRIENDLY_PILOTS_ELIMINATED" )
+			return false
+		}
+		else if ( imcTeamEmpty )
+		{
+			SetWinner( TEAM_MILITIA, "#GAMEMODE_ENEMY_PILOTS_ELIMINATED", "#GAMEMODE_FRIENDLY_PILOTS_ELIMINATED" )
+			return false
+		}
+	}
+
+	return true
+}
+
+void function PlaySuddenDeathDialogueBasedOnFaction( entity player )
+{
+	switch ( GetFactionChoice( player ) )
+	{
+		case "faction_marauder":
+			EmitSoundOnEntityOnlyToPlayer( player, player, "diag_mcor_sarah_mp_suddenDeath" )
+			return
+		case "faction_apex":
+			EmitSoundOnEntityOnlyToPlayer( player, player, "diag_imc_blisk_mp_suddenDeath" )
+			return
+		case "faction_vinson":
+			EmitSoundOnEntityOnlyToPlayer( player, player, "diag_imc_ash_mp_suddenDeath" )
+			return
+		case "faction_aces":
+			EmitSoundOnEntityOnlyToPlayer( player, player, "diag_mcor_barker_mp_suddenDeath" )
+			return
+		case "faction_64":
+			EmitSoundOnEntityOnlyToPlayer( player, player, "diag_mcor_gates_mp_suddenDeath" )
+			return
+		case "faction_ares":
+			EmitSoundOnEntityOnlyToPlayer( player, player, "diag_imc_marder_mp_suddenDeath" )
+			return
+		case "faction_marvin":
+			EmitSoundOnEntityOnlyToPlayer( player, player, "diag_mcor_marvin_mp_suddenDeath" )
+			return
+	}
 }
 
 
@@ -1140,7 +1280,13 @@ void function UpdateGameWonThisFrameNextFrame()
 	file.hasKillForGameWonThisFrame = false
 }
 
-int function GetWinningTeamWithFFASupport()
+struct TeamScoreStruct
+{
+	int team
+	int score
+}
+
+int function GetWinningTeamWithFFASupport( int ffaTeamPlace = 1 )
 {
 	if ( !IsFFAGame() )
 		return GameScore_GetWinningTeam()
@@ -1149,24 +1295,48 @@ int function GetWinningTeamWithFFASupport()
 		// custom logic for calculating ffa winner as GameScore_GetWinningTeam doesn't handle this
 		int winningTeam = TEAM_UNASSIGNED
 		int winningScore = 0
+		array<TeamScoreStruct> teamScoreValues
 
 		foreach ( entity player in GetPlayerArray() )
 		{
-			int currentScore = GameRules_GetTeamScore( player.GetTeam() )
+			int playerTeam = player.GetTeam()
+			int currentScore = GameRules_GetTeamScore( playerTeam )
 
 			if ( currentScore == winningScore )
 				winningTeam = TEAM_UNASSIGNED // if 2 teams are equal, return TEAM_UNASSIGNED
 			else if ( currentScore > winningScore )
 			{
-				winningTeam = player.GetTeam()
+				winningTeam = playerTeam
 				winningScore = currentScore
 			}
+
+			TeamScoreStruct teamStruct
+			teamStruct.team = playerTeam
+			teamStruct.score = currentScore
+			teamScoreValues.append( teamStruct )
 		}
 
-		return winningTeam
+		if ( winningTeam == TEAM_UNASSIGNED )
+			return TEAM_UNASSIGNED
+
+		teamScoreValues.sort( CompareTeamScore )
+		if ( teamScoreValues.len() >= ffaTeamPlace )
+			return teamScoreValues[ ffaTeamPlace - 1 ].team
+		else
+			return TEAM_UNASSIGNED
 	}
 
 	unreachable
+}
+
+int function CompareTeamScore( TeamScoreStruct team1, TeamScoreStruct team2 )
+{
+	if ( team1.score > team2.score )
+		return -1
+	else if ( team1.score < team2.score )
+		return 1
+
+	return 0
 }
 
 float function GameState_GetTimeLimitOverride()
@@ -1215,85 +1385,141 @@ bool function GameState_HasSwitchedSides()
 
 void function DialoguePlayNormal()
 {
-	int totalScore = GameMode_GetScoreLimit( GameRules_GetGameMode() )
-	int winningTeam
-	int losingTeam
-	float diagIntervel = 71 // play a faction dailogue every 70 + 1s to prevent play together with winner dialogue
+	svGlobal.levelEnt.EndSignal( "GameStateChanged" )
 
-	while( GetGameState() == eGameState.Playing )
+	const float DIALOGUE_INTERVAL = 181 // play a faction dialogue every 180 + 1s to prevent playing together with winner dialogue
+
+	while ( GetGameState() == eGameState.Playing )
 	{
-		wait diagIntervel
-		if( GameRules_GetTeamScore( TEAM_MILITIA ) < GameRules_GetTeamScore( TEAM_IMC ) )
-		{
-			winningTeam = TEAM_IMC
-			losingTeam = TEAM_MILITIA
-		}
-		if( GameRules_GetTeamScore( TEAM_MILITIA ) > GameRules_GetTeamScore( TEAM_IMC ) )
-		{
-			winningTeam = TEAM_MILITIA
-			losingTeam = TEAM_IMC
-		}
-		if( GameRules_GetTeamScore( winningTeam ) - GameRules_GetTeamScore( losingTeam ) >= totalScore * 0.4 )
-		{
-			PlayFactionDialogueToTeam( "scoring_winningLarge", winningTeam )
-			PlayFactionDialogueToTeam( "scoring_losingLarge", losingTeam )
-		}
-		else if( GameRules_GetTeamScore( winningTeam ) - GameRules_GetTeamScore( losingTeam ) <= totalScore * 0.2 )
-		{
-			PlayFactionDialogueToTeam( "scoring_winningClose", winningTeam )
-			PlayFactionDialogueToTeam( "scoring_losingClose", losingTeam )
-		}
-		else if( GameRules_GetTeamScore( winningTeam ) == GameRules_GetTeamScore( losingTeam ) )
-		{
-			continue
-		}
-		else
-		{
-			PlayFactionDialogueToTeam( "scoring_winning", winningTeam )
-			PlayFactionDialogueToTeam( "scoring_losing", losingTeam )
-		}
+		PlayScoreEventFactionDialogue( "winningLarge", "losingLarge", "winning", "losing", "winningClose", "losingClose" )
+		wait DIALOGUE_INTERVAL
 	}
 }
 
 void function DialoguePlayWinnerDetermined()
 {
-	int totalScore = GameMode_GetScoreLimit( GameRules_GetGameMode() )
-	int winningTeam
-	int losingTeam
-
-	if( GameRules_GetTeamScore( TEAM_MILITIA ) < GameRules_GetTeamScore( TEAM_IMC ) )
+	if ( IsRoundBased() )
 	{
-		winningTeam = TEAM_IMC
-		losingTeam = TEAM_MILITIA
-	}
-	if( GameRules_GetTeamScore( TEAM_MILITIA ) > GameRules_GetTeamScore( TEAM_IMC ) )
-	{
-		winningTeam = TEAM_MILITIA
-		losingTeam = TEAM_IMC
-	}
-	if( IsRoundBased() ) // check for round based modes
-	{
-		if( GameRules_GetTeamScore( winningTeam ) != GameMode_GetRoundScoreLimit( GAMETYPE ) ) // no winner dialogue till game really ends
+		int roundWinningTeam = GetWinningTeamWithFFASupport()
+		if ( roundWinningTeam <= TEAM_UNASSIGNED || GameRules_GetTeamScore( roundWinningTeam ) < GameMode_GetRoundScoreLimit( GAMETYPE ) )
 			return
 	}
-	if( GameRules_GetTeamScore( winningTeam ) - GameRules_GetTeamScore( losingTeam ) >= totalScore * 0.4 )
+
+	if ( ( file.enteredSuddenDeath && !IsFFAGame() ) || ( !RespawnsEnabled() && !IsFFAGame() ) )
 	{
-		PlayFactionDialogueToTeam( "scoring_wonMercy", winningTeam )
-		PlayFactionDialogueToTeam( "scoring_lostMercy", losingTeam )
+		int winningTeam = TEAM_UNASSIGNED
+		if ( GetPlayerArrayOfTeam_Alive( TEAM_MILITIA ).len() > GetPlayerArrayOfTeam_Alive( TEAM_IMC ).len() )
+			winningTeam = TEAM_MILITIA
+		else if ( GetPlayerArrayOfTeam_Alive( TEAM_MILITIA ).len() < GetPlayerArrayOfTeam_Alive( TEAM_IMC ).len() )
+			winningTeam = TEAM_IMC
+
+		if ( winningTeam > TEAM_UNASSIGNED )
+		{
+			PlayFactionDialogueToTeam( "scoring_won", winningTeam )
+			PlayFactionDialogueToTeam( "scoring_lost", GetOtherTeam( winningTeam ) )
+		}
+		return
 	}
-	else if( GameRules_GetTeamScore( winningTeam ) - GameRules_GetTeamScore( losingTeam ) <= totalScore * 0.2 )
+
+	PlayScoreEventFactionDialogue( "wonMercy", "lostMercy", "won", "lost", "wonClose", "lostClose", "tied" )
+}
+
+void function PlayScoreEventFactionDialogue( string winningLarge, string losingLarge, string winning, string losing, string winningClose, string losingClose, string tied = "" )
+{
+	int totalScore = IsRoundBased() ? GameMode_GetRoundScoreLimit( GAMETYPE ) : GameMode_GetScoreLimit( GAMETYPE )
+
+	if ( IsFFAGame() )
 	{
-		PlayFactionDialogueToTeam( "scoring_wonClose", winningTeam )
-		PlayFactionDialogueToTeam( "scoring_lostClose", losingTeam )
-	}
-	else if( GameRules_GetTeamScore( winningTeam ) == GameRules_GetTeamScore( losingTeam ) )
-	{
-		PlayFactionDialogueToTeam( "scoring_tied", winningTeam )
-		PlayFactionDialogueToTeam( "scoring_tied", losingTeam )
+		int winningTeam = GetWinningTeamWithFFASupport()
+		if ( winningTeam > TEAM_UNASSIGNED )
+		{
+			int winningTeamScore = GameRules_GetTeamScore( winningTeam )
+
+			foreach ( entity player in GetPlayerArray() )
+			{
+				int playerTeam = player.GetTeam()
+				int scoreDiffer = -1
+				if ( playerTeam == winningTeam )
+				{
+					int secondTeam = GetWinningTeamWithFFASupport( 2 )
+					if ( secondTeam == TEAM_UNASSIGNED || secondTeam == winningTeam )
+						continue
+					int secondTeamScore = GameRules_GetTeamScore( secondTeam )
+					scoreDiffer = winningTeamScore - secondTeamScore
+				}
+				else
+				{
+					int playerTeamScore = GameRules_GetTeamScore( playerTeam )
+					scoreDiffer = winningTeamScore - playerTeamScore
+				}
+
+				if ( scoreDiffer < 0 )
+					continue
+
+				string dialogue = ""
+				if ( playerTeam == winningTeam )
+				{
+					if ( scoreDiffer >= totalScore * 0.4 )
+						dialogue = "scoring_" + winningLarge
+					else if ( scoreDiffer <= totalScore * 0.1 )
+						dialogue = "scoring_" + winningClose
+					else
+						dialogue = "scoring_" + winning
+				}
+				else
+				{
+					if ( scoreDiffer >= totalScore * 0.4 )
+						dialogue = "scoring_" + losingLarge
+					else if ( scoreDiffer <= totalScore * 0.1 )
+						dialogue = "scoring_" + losingClose
+					else
+						dialogue = "scoring_" + losing
+				}
+
+				if ( dialogue != "" )
+					PlayFactionDialogueToTeam( dialogue, playerTeam )
+			}
+		}
+		else if ( tied != "" )
+		{
+			foreach ( entity player in GetPlayerArray() )
+				PlayFactionDialogueToPlayer( "scoring_" + tied, player )
+		}
 	}
 	else
 	{
-		PlayFactionDialogueToTeam( "scoring_won", winningTeam )
-		PlayFactionDialogueToTeam( "scoring_lost", losingTeam )
+		int mltScore = IsRoundBased() ? GameRules_GetTeamScore2( TEAM_MILITIA ) : GameRules_GetTeamScore( TEAM_MILITIA )
+		int imcScore = IsRoundBased() ? GameRules_GetTeamScore2( TEAM_IMC ) : GameRules_GetTeamScore( TEAM_IMC )
+
+		if ( mltScore == imcScore )
+		{
+			if ( tied != "" )
+			{
+				PlayFactionDialogueToTeam( "scoring_" + tied, TEAM_IMC )
+				PlayFactionDialogueToTeam( "scoring_" + tied, TEAM_MILITIA )
+			}
+			return
+		}
+
+		int winningTeam = mltScore > imcScore ? TEAM_MILITIA : TEAM_IMC
+		int losingTeam = mltScore > imcScore ? TEAM_IMC : TEAM_MILITIA
+		int winningTeamScore = mltScore > imcScore ? mltScore : imcScore
+		int losingTeamScore = mltScore > imcScore ? imcScore : mltScore
+
+		if ( winningTeamScore - losingTeamScore >= totalScore * 0.4 )
+		{
+			PlayFactionDialogueToTeam( "scoring_" + winningLarge, winningTeam )
+			PlayFactionDialogueToTeam( "scoring_" + losingLarge, losingTeam )
+		}
+		else if ( winningTeamScore - losingTeamScore <= totalScore * 0.1 )
+		{
+			PlayFactionDialogueToTeam( "scoring_" + winningClose, winningTeam )
+			PlayFactionDialogueToTeam( "scoring_" + losingClose, losingTeam )
+		}
+		else
+		{
+			PlayFactionDialogueToTeam( "scoring_" + winning, winningTeam )
+			PlayFactionDialogueToTeam( "scoring_" + losing, losingTeam )
+		}
 	}
 }

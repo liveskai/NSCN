@@ -1,23 +1,88 @@
 global function BattleChatter_Init
 global function PlayBattleChatterLine
 global function TryPlayWeaponBattleChatterLine
+global function SetBattleChatterEnabled
+global function SetBattleChatterEnableToSelf
+global function SetBattleChatterEnableToAll
+global function TryPilotKillChatter
+
+struct DamageChatterStruct
+{
+	bool isKillShot
+	bool inChatterRange
+}
+
+struct
+{
+	bool battleChatterEnabled = true
+	bool chatterEnableToSelf = false
+	bool chatterEnableToAll = false
+
+	array< bool functionref( entity, entity, var, DamageChatterStruct ) > shouldPlayDamageChatterCallbacks
+} file
 
 void function BattleChatter_Init()
 {
-	AddCallback_OnPlayerGetsNewPilotLoadout( UpdatePlayerVoiceIndex )
+	AddCallback_PlayerClassChanged( UpdatePlayerVoiceIndex )
+	AddPostDamageCallback( "player", OnPlayerPostDamage )
+	AddDeathCallback( "player", OnPlayerKilled )
+}
+
+void function SetBattleChatterEnabled( bool enabled )
+{
+	file.battleChatterEnabled = enabled
+}
+
+void function SetBattleChatterEnableToSelf( bool enabled )
+{
+	file.chatterEnableToSelf = enabled
+}
+
+void function SetBattleChatterEnableToAll( bool enabled )
+{
+	file.chatterEnableToAll = enabled
 }
 
 void function PlayBattleChatterLine( entity player, string conversationType )
 {
+	if ( !file.battleChatterEnabled || !IsValid( player ) )
+		return
+
 	int conversationIndex = GetConversationIndex( conversationType )
 
-	foreach( entity otherPlayer in GetPlayerArrayOfTeam( player.GetTeam() ) )
-		if ( ShouldPlayBattleChatter( conversationType, otherPlayer, player ) && player != otherPlayer )
+	array<entity> chatterTargets
+	if ( file.chatterEnableToAll )
+		chatterTargets = GetPlayerArray()
+	else
+		chatterTargets = GetPlayerArrayOfTeam( player.GetTeam() )
+
+	foreach ( entity otherPlayer in chatterTargets )
+	{
+		if ( !IsValid( otherPlayer ) )
+			continue
+
+		bool shouldPlayChatter = false
+		if ( file.chatterEnableToSelf )
+		{
+			if ( ShouldPlayBattleChatter( conversationType, otherPlayer, player ) )
+				shouldPlayChatter = true
+		}
+		else
+		{
+			if ( ShouldPlayBattleChatter( conversationType, otherPlayer, player ) && player != otherPlayer )
+				shouldPlayChatter = true
+		}
+
+		if ( shouldPlayChatter )
 			Remote_CallFunction_Replay( otherPlayer, "ServerCallback_PlayBattleChatter", conversationIndex, player.GetEncodedEHandle() )
+	}
 }
 
 void function TryPlayWeaponBattleChatterLine( entity player, entity weapon )
 {
+	if ( !IsValid( player ) || !IsValid( weapon ) )
+		return
+
 	var chatterEvent = weapon.GetWeaponInfoFileKeyField( "battle_chatter_event" )
 	if ( chatterEvent == null )
 		return
@@ -26,8 +91,11 @@ void function TryPlayWeaponBattleChatterLine( entity player, entity weapon )
 	PlayBattleChatterLine( player, chatterEvent )
 }
 
-void function UpdatePlayerVoiceIndex( entity player, PilotLoadoutDef voiceIndex )
+void function UpdatePlayerVoiceIndex( entity player )
 {
+	if ( !IsValid( player ) || !IsPilot( player ) )
+		return
+
 	if ( IsPlayerFemale( player ) )
 	{
 		if ( player.IsMechanical() )
@@ -42,4 +110,111 @@ void function UpdatePlayerVoiceIndex( entity player, PilotLoadoutDef voiceIndex 
 		else
 			player.SetPlayerNetInt( "battleChatterVoiceIndex", SelectRandomMaleBattleChatterVoice() )
 	}
+}
+
+void function OnPlayerPostDamage( entity victim, var damageInfo )
+{
+	if ( !DamageIsValidForPlayingChatter( victim, damageInfo ) )
+		return
+
+	entity attacker = DamageInfo_GetAttacker( damageInfo )
+	if ( !IsValid( attacker ) )
+		return
+
+	int damage = int( DamageInfo_GetDamage( damageInfo ) )
+
+	const float NEAR_DAMAGE_CHATTER_DIST = 2500
+	bool isKillShot = ( victim.GetHealth() + victim.GetShieldHealth() - damage ) <= 0
+	bool inChatterRange = Distance( attacker.GetOrigin(), victim.GetOrigin() ) <= NEAR_DAMAGE_CHATTER_DIST
+	bool playDamageBC = !isKillShot && inChatterRange
+
+	DamageChatterStruct chatterResult
+	chatterResult.isKillShot = isKillShot
+	chatterResult.inChatterRange = inChatterRange
+
+	foreach ( callbackFunc in file.shouldPlayDamageChatterCallbacks )
+	{
+		if ( !callbackFunc( victim, attacker, damageInfo, chatterResult ) )
+		{
+			playDamageBC = false
+			break
+		}
+	}
+
+	if ( playDamageBC )
+		PlayBattleChatterLine( attacker, "bc_fNearEnemyDmg" )
+}
+
+void function OnPlayerKilled( entity victim, var damageInfo )
+{
+	if ( !DamageIsValidForPlayingChatter( victim, damageInfo ) )
+		return
+
+	entity attacker = DamageInfo_GetAttacker( damageInfo )
+	if ( !IsValid( attacker ) )
+		return
+
+	TryPilotKillChatter( attacker )
+}
+
+void function TryPilotKillChatter( entity attacker )
+{
+	if ( !IsValid( attacker ) )
+		return
+
+	thread TryPilotKillChatter_Threaded( attacker )
+}
+
+void function TryPilotKillChatter_Threaded( entity attacker )
+{
+	if ( !IsValid( attacker ) )
+		return
+
+	attacker.EndSignal( "OnDestroy" )
+	attacker.EndSignal( "OnDeath" )
+
+	wait RandomFloatRange( 0.3, 0.5 )
+
+	if ( !IsValid( attacker ) || GetGameState() < eGameState.Playing )
+		return
+
+	PlayBattleChatterLine( attacker, "bc_fKilledEnemy" )
+	wait RandomFloatRange( 0.8, 1.1 )
+
+	if ( !IsValid( attacker ) || GetGameState() < eGameState.Playing )
+		return
+
+	array<entity> nearbyFriendly = GetPlayerArrayOfTeam_Alive( attacker.GetTeam() )
+	if ( nearbyFriendly.contains( attacker ) )
+		nearbyFriendly.removebyvalue( attacker )
+	if ( nearbyFriendly.len() < 1 )
+		return
+
+	entity closestFriendly = GetClosest( nearbyFriendly, attacker.GetOrigin(), 500 )
+	if ( IsValid( closestFriendly ) )
+		PlayBattleChatterLine( closestFriendly, "bc_fCongratsKill" )
+}
+
+bool function DamageIsValidForPlayingChatter( entity victim, var damageInfo )
+{
+	if ( GetGameState() < eGameState.Playing )
+		return false
+
+	if ( !IsValid( victim ) || !victim.IsPlayer() || victim.IsTitan() )
+		return false
+
+	entity attacker = DamageInfo_GetAttacker( damageInfo )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() || attacker.IsTitan() )
+		return false
+
+	if ( attacker == victim )
+		return false
+
+	return true
+}
+
+void function AddCallback_ShouldPlayDamageChatter( bool functionref( entity, entity, var, DamageChatterStruct ) callbackFunc )
+{
+	if ( !file.shouldPlayDamageChatterCallbacks.contains( callbackFunc ) )
+		file.shouldPlayDamageChatterCallbacks.append( callbackFunc )
 }

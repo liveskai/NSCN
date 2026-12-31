@@ -728,6 +728,8 @@ bool function PlayerOrNPCKilled( entity ent, var damageInfo )
 	{
 		LogPlayerMatchStat_Death( ent )
 
+		StopSoundOnEntity( ent, "3p_zipline_loop" )
+
 		if ( attacker.IsPlayer() && (attacker != ent) )
 			LogPlayerMatchStat_KilledAPilot( attacker )
 	}
@@ -1148,6 +1150,9 @@ bool function ShouldStartSpawn( entity player )
 	if ( Riff_FloorIsLava() )
 		return false
 
+	if ( IsFFAGame() )
+		return false
+
 	if ( Flag( "ForceStartSpawn" ) )
 		return true
 
@@ -1566,6 +1571,8 @@ bool function IsValidNPCTarget( entity ent )
 		case "npc_turret_sentry":
 		case "npc_turret_mega":
 		case "npc_dropship":
+		case "npc_gunship":
+		case "npc_pilot_elite":
 			return true
 	}
 
@@ -1640,15 +1647,19 @@ void function OutOfBoundsDisable()
 {
 	foreach( trigger in file.outOfBoundsTriggers )
 	{
-		#if MP
-			foreach ( ent, val in oob_triggerEntPairs[trigger] )
-				oob_triggerEntPairs[trigger][ent] = false
-			trigger.DisconnectOutput( "OnStartTouch", EntityEnterOutOfBoundsTrig )
-			trigger.DisconnectOutput( "OnEndTouch", EntityLeaveOutOfBoundsTrig )
-		#else
-			trigger.DisconnectOutput( "OnStartTouch", EntityOutOfBounds )
-			trigger.DisconnectOutput( "OnEndTouch", EntityBackInBounds )
-		#endif
+		try
+		{
+			#if MP
+				foreach ( ent, val in oob_triggerEntPairs[trigger] )
+					oob_triggerEntPairs[trigger][ent] = false
+				trigger.DisconnectOutput( "OnStartTouch", EntityEnterOutOfBoundsTrig )
+				trigger.DisconnectOutput( "OnEndTouch", EntityLeaveOutOfBoundsTrig )
+			#else
+				trigger.DisconnectOutput( "OnStartTouch", EntityOutOfBounds )
+				trigger.DisconnectOutput( "OnEndTouch", EntityBackInBounds )
+			#endif
+		}
+		catch ( ex ) {}
 	}
 }
 

@@ -24,13 +24,29 @@ void function GamemodeTTDM_Init()
 	AddCallback_OnPlayerKilled( AddTeamScoreForPlayerKilled ) // dont have to track autotitan kills since you cant leave your titan in this mode
 
 	// probably needs scoreevent earnmeter values
+	SetUpTTDMScoreEvents()
+}
+
+void function SetUpTTDMScoreEvents()
+{
+	// pilot kill: 15% for titans
+	// titan kill: 0%
+	// titan assist: 0%
+	// execution: 10%
+	ScoreEvent_SetEarnMeterValues( "KillPilot", 0.0, 0.15, 1.0 )
+	ScoreEvent_SetEarnMeterValues( "KillTitan", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "KillAutoTitan", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "TitanKillTitan", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "TitanAssist", 0.0, 0.0 )
+	ScoreEvent_SetEarnMeterValues( "Execution", 0.0, 0.1 )
 }
 
 void function TTDMIntroSetup()
 {
 	// this should show intermission cam for 15 sec in prematch, before spawning players as titans
 	AddCallback_GameStateEnter( eGameState.Prematch, TTDMIntroStart )
-	AddCallback_OnClientConnected( TTDMIntroShowIntermissionCam )
+	AddCallback_GameStateEnter( eGameState.Playing, TTDMGameStart )
+	AddCallback_OnClientConnected( TTDMIntroConnectedPlayer )
 }
 
 void function TTDMIntroStart()
@@ -57,10 +73,41 @@ void function TTDMIntroStartThreaded()
 
 void function TTDMIntroShowIntermissionCam( entity player )
 {
+	thread PlayerWatchesTTDMIntroIntermissionCam( player )
+}
+
+void function TTDMGameStart()
+{
+	foreach ( entity player in GetPlayerArray_Alive() )
+	{
+		TryGameModeAnnouncement( player ) // announce players whose already alive
+		player.UnfreezeControlsOnServer() // if a player is alive they must be frozen, unfreeze them
+	}
+}
+
+void function TTDMIntroConnectedPlayer( entity player )
+{
 	if ( GetGameState() != eGameState.Prematch )
 		return
 
-	thread PlayerWatchesTTDMIntroIntermissionCam( player )
+	if ( IsPrivateMatchSpectator( player ) )
+	{
+		RespawnPrivateMatchSpectator( player )
+		return
+	}
+
+	thread TTDMIntroConnectedPlayer_Threaded( player )
+}
+
+void function TTDMIntroConnectedPlayer_Threaded( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+
+	RespawnAsTitan( player, false )
+	if ( GetGameState() == eGameState.Prematch ) // still in intro
+		player.FreezeControlsOnServer() // freeze
+	else if ( GetGameState() == eGameState.Playing ) // they may connect near the end of intro
+		TryGameModeAnnouncement( player )
 }
 
 void function SetupPlayerTTDMChallenges( entity player )
@@ -94,7 +141,7 @@ void function PlayerWatchesTTDMIntroIntermissionCam( entity player )
 
 void function AddTeamScoreForPlayerKilled( entity victim, entity attacker, var damageInfo )
 {
-	if ( victim == attacker || !victim.IsPlayer() || !attacker.IsPlayer() && GetGameState() == eGameState.Playing )
+	if ( victim == attacker || !IsValid( victim ) || !victim.IsPlayer() || !IsValid( attacker ) || !attacker.IsPlayer() || GetGameState() != eGameState.Playing )
 		return
 
 	if( victim in file.challengeCount )
