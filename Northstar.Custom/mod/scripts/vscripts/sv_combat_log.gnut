@@ -1,0 +1,2637 @@
+// WoW-style Server Combat Log & Mod API.
+// Observe-only on core hooks: never mutate DamageInfo, scoring, or health.
+// Runs on all MP servers (local ring buffer for mods) and seals into Polaris2 match reports
+// only when the server received an official combat_log_version=1 allocation.
+
+// ============================================================================
+// Public Constants (Unit Kinds, Event Kinds, Masks, Flags, Aura Types)
+// ============================================================================
+global const int COMBATLOG_UNIT_PLAYER_PILOT = 1
+global const int COMBATLOG_UNIT_PLAYER_TITAN = 2
+global const int COMBATLOG_UNIT_AUTO_TITAN   = 3
+global const int COMBATLOG_UNIT_SUMMON       = 4
+global const int COMBATLOG_UNIT_NPC          = 5
+global const int COMBATLOG_UNIT_PROJECTILE   = 6
+global const int COMBATLOG_UNIT_WORLD        = 7
+
+global const int COMBATLOG_DAMAGE       = 1
+global const int COMBATLOG_KILL         = 2
+global const int COMBATLOG_HEAL         = 3
+global const int COMBATLOG_MITIGATION   = 4
+global const int COMBATLOG_AURA_APPLIED = 5
+global const int COMBATLOG_AURA_REFRESH = 6
+global const int COMBATLOG_AURA_REMOVED = 7
+global const int COMBATLOG_ABILITY_CAST = 8
+global const int COMBATLOG_WEAPON_FIRE  = 9
+global const int COMBATLOG_SUMMON       = 10
+global const int COMBATLOG_UNIT_STATE   = 11
+global const int COMBATLOG_CUSTOM       = 12
+global const int COMBATLOG_TEAM_SWITCH  = 13
+
+global const int COMBATLOG_MASK_ALL          = 0
+global const int COMBATLOG_MASK_DAMAGE       = 2     // 1 << 1
+global const int COMBATLOG_MASK_KILL         = 4     // 1 << 2
+global const int COMBATLOG_MASK_HEAL         = 8     // 1 << 3
+global const int COMBATLOG_MASK_MITIGATION   = 16    // 1 << 4
+global const int COMBATLOG_MASK_AURA_APPLIED = 32    // 1 << 5
+global const int COMBATLOG_MASK_AURA_REFRESH = 64    // 1 << 6
+global const int COMBATLOG_MASK_AURA_REMOVED = 128   // 1 << 7
+global const int COMBATLOG_MASK_AURA_ALL     = 224   // APPLIED | REFRESH | REMOVED
+global const int COMBATLOG_MASK_ABILITY_CAST = 256   // 1 << 8
+global const int COMBATLOG_MASK_WEAPON_FIRE  = 512   // 1 << 9
+global const int COMBATLOG_MASK_SUMMON       = 1024  // 1 << 10
+global const int COMBATLOG_MASK_UNIT_STATE   = 2048  // 1 << 11
+global const int COMBATLOG_MASK_CUSTOM       = 4096  // 1 << 12
+global const int COMBATLOG_MASK_TEAM_SWITCH  = 8192  // 1 << 13
+
+global const int COMBATLOG_FLAG_HEADSHOT      = 1
+global const int COMBATLOG_FLAG_CRITICAL      = 2
+global const int COMBATLOG_FLAG_DOOMING       = 4
+global const int COMBATLOG_FLAG_NON_CREDIT    = 8
+global const int COMBATLOG_FLAG_DOOMED_RESERVE = 16
+global const int COMBATLOG_FLAG_HS_ELIGIBLE   = 32
+global const int COMBATLOG_FLAG_CRIT_ELIGIBLE = 64
+global const int COMBATLOG_FLAG_AURA_BUFF     = 128
+global const int COMBATLOG_FLAG_AURA_DEBUFF   = 256
+global const int COMBATLOG_FLAG_OVERKILL      = 512
+global const int COMBATLOG_FLAG_FRIENDLY_FIRE = 1024
+global const int COMBATLOG_FLAG_SELF_AFFECT   = 2048
+global const int COMBATLOG_FLAG_MOD_CUSTOM    = 4096
+
+global const int COMBATLOG_AURA_NEUTRAL = 0
+global const int COMBATLOG_AURA_BUFF    = 1
+global const int COMBATLOG_AURA_DEBUFF  = 2
+
+const int POS_FLAG_SOURCE    = 16777216   // 1 << 24
+const int POS_FLAG_TARGET    = 33554432   // 1 << 25
+const int POS_FLAG_EVENT     = 67108864   // 1 << 26
+const int VEL_FLAG_SOURCE    = 134217728  // 1 << 27
+const int VEL_FLAG_TARGET    = 268435456  // 1 << 28
+const int ORIENT_FLAG_SOURCE = 536870912  // 1 << 29
+const int ORIENT_FLAG_TARGET = 1073741824 // 1 << 30
+const vector ZERO_VEC = < 0, 0, 0 >
+
+// ============================================================================
+// Lifecycle & Core Hook Exports
+// ============================================================================
+global function CombatLog_Init
+global function CombatLog_OnMatchActive
+global function CombatLog_IsEnabled
+global function CombatLog_IsUploadArmed
+
+// Core gameplay hooks (called from engine/script callbacks)
+global function CombatLog_OnEntitySpawned
+global function CombatLog_OnEntityDestroyed
+global function CombatLog_OnPlayerRespawned
+global function CombatLog_OnPlayerChangedTeam
+global function CombatLog_OnPilotBecomesTitan
+global function CombatLog_OnTitanBecomesPilot
+global function CombatLog_OnDamage
+global function CombatLog_OnPostDamageCallbacks
+global function CombatLog_OnEntityDamage
+global function CombatLog_CaptureOverflow
+global function CombatLog_EmitOverflow
+global function CombatLog_OnKill
+global function CombatLog_OnEntityKilled
+global function CombatLog_OnMitigation
+global function CombatLog_OnIntercept
+global function CombatLog_OnBarrierDamage
+global function CombatLog_OnHeal
+global function CombatLog_OnUnitState
+global function CombatLog_OnWeaponFire
+global function CombatLog_EndVolley
+global function CombatLog_OnGrenadeLaunched
+global function CombatLog_OnOffhandUsed
+global function CombatLog_OnBoostUsed
+global function CombatLog_OnAbilitySignal
+global function CombatLog_OnPhaseShiftEnter
+global function CombatLog_OnPhaseShiftExit
+global function CombatLog_OnPlayerGrappled
+global function CombatLog_OnTetherRemoved
+
+// ============================================================================
+// Public Mod API (Query, Subscribe, Register & Custom Emit)
+// ============================================================================
+global function CombatLog_AddEventCallback
+global function CombatLog_RemoveEventCallback
+global function CombatLog_GetEventCount
+global function CombatLog_GetFirstSeq
+global function CombatLog_GetEvent
+global function CombatLog_GetUnit
+global function CombatLog_GetEntityUnitId
+global function CombatLog_GetEntityOwnerUnitId
+global function CombatLog_Query
+global function CombatLog_GetCastEvents
+global function CombatLog_GetEntityHistory
+global function CombatLog_RegisterAura
+global function CombatLog_EmitAbilityCast
+global function CombatLog_LinkEntityToCast
+global function CombatLog_EmitAuraApplied
+global function CombatLog_EmitAuraRefreshed
+global function CombatLog_EmitAuraRemoved
+global function CombatLog_EmitTeamSwitch
+global function CombatLog_EmitCustom
+
+// ============================================================================
+// Internal State
+// ============================================================================
+struct TrackedUnit
+{
+	int unitId
+	int lifeId
+	int kind
+	int team
+	bool ended = false
+	table<string, float> auras
+}
+
+struct RecentCast
+{
+	int castId
+	string ability
+	float time
+}
+
+struct CombatOverflow
+{
+	int sourceUnit
+	int inflictorUnit
+	int castId
+	string ability
+	string detail
+	int damageSourceId
+	int damageType
+	int customFlags
+	int hitGroup
+	int flags
+	float overflow
+	vector sourcePos
+	bool hasSourcePos
+	vector sourceVel
+	bool hasSourceVel
+	vector sourceOrient
+	bool hasSourceOrient
+	vector eventPos
+	bool hasEventPos
+}
+
+struct ModCallbackEntry
+{
+	void functionref( table ) func
+	int kindMask
+}
+
+struct EventParams
+{
+	int kind
+	int sourceUnit = 0
+	int targetUnit = 0
+	int rawSourceUnit = 0
+	int inflictorUnit = 0
+	int castId = 0
+	string ability = ""
+	string detail = ""
+	int damageSourceId = -1
+	int damageType = 0
+	int customFlags = 0
+	int hitGroup = 0
+	int flags = 0
+	float amount = 0.0
+	float secondaryAmount = 0.0
+	float incoming = 0.0
+	float overkill = 0.0
+	int hpBefore = 0
+	int maxHp = 0
+	int shieldBefore = 0
+	vector sourcePos = < 0, 0, 0 >
+	bool hasSourcePos = false
+	vector targetPos = < 0, 0, 0 >
+	bool hasTargetPos = false
+	vector eventPos = < 0, 0, 0 >
+	bool hasEventPos = false
+	vector sourceVel = < 0, 0, 0 >
+	bool hasSourceVel = false
+	vector targetVel = < 0, 0, 0 >
+	bool hasTargetVel = false
+	vector sourceOrient = < 0, 0, 0 >
+	bool hasSourceOrient = false
+	vector targetOrient = < 0, 0, 0 >
+	bool hasTargetOrient = false
+	int oldTeam = 0
+	int newTeam = 0
+}
+
+struct
+{
+	bool initialized = false
+	bool matchActive = false
+	bool roundOpen = false
+	bool monitorRunning = false
+	int nextLife = 0
+	int nextCastId = 0
+	table<int, string> statusNames
+	table<string, int> auraTypes
+	table<entity, TrackedUnit> units
+	table<entity, int> playerTeams
+	table<entity, int> volleys
+	table<entity, CombatOverflow> overflows
+	table<entity, RecentCast> recentCasts
+	table<entity, bool> trackedProjectiles
+	table<entity, bool> trackedSummons
+	table<entity, table<entity, bool> > gravStarPulled
+	array<ModCallbackEntry> callbacks
+} file
+
+// ============================================================================
+// Initialization & Enablement
+// ============================================================================
+void function CombatLog_Init()
+{
+	if ( file.initialized )
+		return
+	file.initialized = true
+
+	if ( IsLobby() )
+		return
+
+	try
+	{
+		NSCombatLogReset( GetMapName(), GAMETYPE, GetCurrentPlaylistName() )
+
+		foreach ( name, id in eStatusEffect )
+			file.statusNames[expect int( id )] <- expect string( name )
+
+		CombatLog_InitAuraCatalog()
+
+		AddCallback_OnPlayerRespawned( CombatLog_OnPlayerRespawned )
+		AddCallback_OnPilotBecomesTitan( CombatLog_OnPilotBecomesTitan )
+		AddCallback_OnTitanBecomesPilot( CombatLog_OnTitanBecomesPilot )
+		AddCallback_OnClientConnected( CombatLog_OnClientConnected )
+		AddCallback_OnClientDisconnected( CombatLog_OnClientDisconnected )
+		AddCallback_EntityChangedTeam( "player", CombatLog_OnPlayerChangedTeam )
+		AddCallback_GameStateEnter( eGameState.Playing, CombatLog_OnGameplayStart )
+		AddCallback_GameStateEnter( eGameState.SuddenDeath, CombatLog_OnGameplayStart )
+		// Whichever of these comes first closes the round; the rest are no-ops until the next round_start.
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, CombatLog_OnRoundBoundary )
+		AddCallback_GameStateEnter( eGameState.SwitchingSides, CombatLog_OnRoundBoundary )
+		AddCallback_GameStateEnter( eGameState.Epilogue, CombatLog_OnRoundBoundary )
+		AddCallback_GameStateEnter( eGameState.Postmatch, CombatLog_OnRoundBoundary )
+
+		if ( !file.monitorRunning )
+		{
+			file.monitorRunning = true
+			thread CombatLog_Monitor()
+		}
+	}
+	catch ( ex )
+	{
+		NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_InitAuraCatalog()
+{
+	// Built-in stock buff / debuff classification (mods can add or override via CombatLog_RegisterAura).
+	// Buffs
+	file.auraTypes["stim"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["cloak"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["phase_shift"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["amped_weapons"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["titan_core"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["sword_block"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["bubble_shield"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["speed_boost"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["titan_damage_amped"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["pass_through_amps_weapon"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["damage_reduction"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["invulnerable"] <- COMBATLOG_AURA_BUFF
+	file.auraTypes["hover"] <- COMBATLOG_AURA_BUFF
+
+	// Debuffs
+	file.auraTypes["emp"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["move_slow"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["turn_slow"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["dodge_speed_slow"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["tethered"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["grappled"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["doomed"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["rodeoed"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["sonar_detected"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["maphack"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["lockon_detected_titan"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["lockon_detected"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["gravity_pull"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["burning"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["blind"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["camera_lock"] <- COMBATLOG_AURA_DEBUFF
+	file.auraTypes["disarmed"] <- COMBATLOG_AURA_DEBUFF
+}
+
+void function CombatLog_OnMatchActive()
+{
+	// Warmup shuffles of an official match are not part of the log, so the first activation only takes
+	// a baseline. Later activations reconcile any team change the log has not accepted yet.
+	bool wasRecording = CombatLog_IsLifecycleEnabled()
+	file.matchActive = true
+	if ( !CombatLog_IsEnabled() )
+		return
+	try
+	{
+		foreach ( entity player in GetPlayerArray() )
+		{
+			if ( IsValid( player ) )
+			{
+				int team = player.GetTeam()
+				if ( wasRecording )
+					CombatLog_SyncPlayerTeam( player )
+				else if ( team > 0 )
+					file.playerTeams[player] <- team
+				if ( IsAlive( player ) )
+					CombatLog_OnUnitState( player, "spawn" )
+			}
+		}
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnGameplayStart()
+{
+	if ( !file.matchActive )
+		CombatLog_OnMatchActive()
+	// Sudden death continues the round that is already open.
+	if ( !file.roundOpen )
+		file.roundOpen = CombatLog_EmitGlobalState( "round_start" )
+}
+
+void function CombatLog_OnRoundBoundary()
+{
+	if ( file.roundOpen && CombatLog_EmitGlobalState( "round_end" ) )
+		file.roundOpen = false
+}
+
+bool function CombatLog_IsUploadArmed()
+{
+	return NSCombatLogUploadArmed()
+}
+
+bool function CombatLog_IsEnabled()
+{
+	if ( IsLobby() || !NSCombatLogEnabled() )
+		return false
+	// Official upload archives obey exact matchmaker active gameplay boundaries.
+	if ( NSCombatLogUploadArmed() )
+		return file.matchActive && MatchResult_IsActiveGameplayState()
+	// Community, private, listen, and custom modded servers record whenever enabled.
+	return true
+}
+
+// Round boundaries, team switches, connects and disconnects also happen between rounds, so once an
+// official match has started they are recorded in every game state. Combat still uses CombatLog_IsEnabled.
+bool function CombatLog_IsLifecycleEnabled()
+{
+	if ( IsLobby() || !NSCombatLogEnabled() )
+		return false
+	return file.matchActive || !NSCombatLogUploadArmed()
+}
+
+// ============================================================================
+// Unit Identity & Ownership Resolution
+// ============================================================================
+entity function CombatLog_UnitKey( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return null
+	if ( ent.IsTitan() )
+	{
+		entity soul = ent.GetTitanSoul()
+		if ( IsValid( soul ) )
+			return soul
+	}
+	return ent
+}
+
+entity function CombatLog_ResolveOwnerPlayer( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return null
+	if ( ent.IsPlayer() )
+		return ent
+	if ( ent.IsTitan() )
+	{
+		entity soul = ent.GetTitanSoul()
+		if ( IsValid( soul ) )
+		{
+			entity boss = soul.GetBossPlayer()
+			if ( IsValid( boss ) && boss.IsPlayer() )
+				return boss
+		}
+		if ( IsPetTitan( ent ) )
+		{
+			entity owner = GetPetTitanOwner( ent )
+			if ( IsValid( owner ) && owner.IsPlayer() )
+				return owner
+		}
+	}
+	if ( ent.IsProjectile() )
+	{
+		entity pOwner = ent.GetOwner()
+		if ( IsValid( pOwner ) )
+		{
+			if ( pOwner.IsPlayer() )
+				return pOwner
+			entity resolved = CombatLog_ResolveOwnerPlayer( pOwner )
+			if ( IsValid( resolved ) )
+				return resolved
+		}
+		if ( ent.s != null )
+		{
+			table meta = expect table( ent.s )
+			if ( "originalOwner" in meta )
+			{
+				entity orig = expect entity( meta.originalOwner )
+				if ( IsValid( orig ) && orig.IsPlayer() )
+					return orig
+			}
+		}
+	}
+	if ( ent.IsNPC() )
+	{
+		entity bossPlayer = ent.GetBossPlayer()
+		if ( IsValid( bossPlayer ) && bossPlayer.IsPlayer() )
+			return bossPlayer
+	}
+	entity directOwner = ent.GetOwner()
+	if ( IsValid( directOwner ) && directOwner != ent )
+	{
+		if ( directOwner.IsPlayer() )
+			return directOwner
+		entity resolvedOwner = CombatLog_ResolveOwnerPlayer( directOwner )
+		if ( IsValid( resolvedOwner ) )
+			return resolvedOwner
+	}
+	if ( ent.GetClassName() == "vortex_sphere" )
+	{
+		entity ownerWeapon = ent.GetOwnerWeapon()
+		if ( IsValid( ownerWeapon ) )
+		{
+			entity weaponOwner = ownerWeapon.GetWeaponOwner()
+			if ( IsValid( weaponOwner ) )
+				return weaponOwner.IsPlayer() ? weaponOwner : CombatLog_ResolveOwnerPlayer( weaponOwner )
+		}
+	}
+	return null
+}
+
+int function CombatLog_ClassifyUnit( entity ent, entity ownerPlayer )
+{
+	if ( !IsValid( ent ) )
+		return COMBATLOG_UNIT_WORLD
+	if ( ent.IsPlayer() )
+		return ent.IsTitan() ? COMBATLOG_UNIT_PLAYER_TITAN : COMBATLOG_UNIT_PLAYER_PILOT
+	if ( ent.IsTitan() )
+		return IsValid( ownerPlayer ) ? COMBATLOG_UNIT_AUTO_TITAN : COMBATLOG_UNIT_NPC
+	if ( ent.IsProjectile() )
+		return COMBATLOG_UNIT_PROJECTILE
+	if ( ent.IsNPC() )
+	{
+		if ( IsValid( ownerPlayer ) )
+			return COMBATLOG_UNIT_SUMMON
+		return COMBATLOG_UNIT_NPC
+	}
+	if ( IsValid( ownerPlayer ) )
+		return COMBATLOG_UNIT_SUMMON
+	return COMBATLOG_UNIT_WORLD
+}
+
+string function CombatLog_ClassNameFor( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return "world"
+	if ( ent.IsProjectile() )
+	{
+		string w = ent.ProjectileGetWeaponClassName()
+		if ( w != "" )
+			return w
+	}
+	if ( ent.IsTitan() )
+	{
+		entity soul = ent.GetTitanSoul()
+		if ( IsValid( soul ) )
+		{
+			string settings = GetSoulPlayerSettings( soul )
+			if ( settings != "" )
+				return settings
+		}
+	}
+	if ( ent.IsNPC() )
+	{
+		string aiSettings = ent.GetAISettingsName()
+		if ( aiSettings != "" )
+			return aiSettings
+	}
+	string cls = ent.GetClassName()
+	if ( cls == "vortex_sphere" )
+	{
+		string targetName = ent.GetTargetName()
+		if ( targetName != "" )
+			return targetName
+	}
+	return cls != "" ? cls : "unknown"
+}
+
+bool function CombatLog_IsUploadParticipant( entity player )
+{
+	if ( !IsValid( player ) || !player.IsPlayer() || player.IsBot() || player.GetUID() == "" )
+		return false
+	if ( NSCombatLogUploadArmed() )
+		return MatchResult_IsPlayingParticipant( player )
+	return true
+}
+
+TrackedUnit ornull function CombatLog_EnsureUnitState( entity ent, int parentCastId = 0 )
+{
+	if ( !IsValid( ent ) )
+		return null
+
+	entity key = CombatLog_UnitKey( ent )
+	if ( !IsValid( key ) )
+		return null
+
+	entity ownerPlayer = CombatLog_ResolveOwnerPlayer( ent )
+	int desiredKind = CombatLog_ClassifyUnit( ent, ownerPlayer )
+	int team = ent.GetTeam()
+
+	if ( key in file.units )
+	{
+		TrackedUnit existing = file.units[key]
+		// If a Titan changed between piloted and autonomous, or a unit switched from a valid team
+		// to a different team, register a fresh unit entry sharing the same lifeId so prior events
+		// on the previous unit ID retain their original team/form.
+		if ( existing.kind == desiredKind && ( existing.team == team || existing.team <= 0 ) )
+		{
+			if ( existing.team != team )
+			{
+				existing.team = team
+				NSCombatLogUpdateUnit( existing.unitId, team, true, parentCastId )
+			}
+			else if ( parentCastId > 0 )
+			{
+				NSCombatLogUpdateUnit( existing.unitId, team, false, parentCastId )
+			}
+			return existing
+		}
+		// Form or team changed (e.g. Pilot embarked/disembarked Titan or switched team): preserve lifeId & active auras.
+		string playerUid = ( ent.IsPlayer() && CombatLog_IsUploadParticipant( ent ) ) ? ent.GetUID() : ""
+		string ownerUid = ( IsValid( ownerPlayer ) && CombatLog_IsUploadParticipant( ownerPlayer ) ) ? ownerPlayer.GetUID() : ""
+		int ownerUnitId = 0
+		if ( IsValid( ownerPlayer ) && ownerPlayer != ent )
+		{
+			TrackedUnit ornull ownerState = CombatLog_EnsureUnitState( ownerPlayer )
+			if ( ownerState != null )
+				ownerUnitId = ( expect TrackedUnit( ownerState ) ).unitId
+		}
+		int newId = NSCombatLogRegisterUnit( desiredKind, playerUid, ownerUnitId, ownerUid, team, CombatLog_ClassNameFor( ent ), existing.lifeId, parentCastId )
+		if ( newId <= 0 )
+			return existing
+		existing.unitId = newId
+		existing.kind = desiredKind
+		existing.team = team
+		return existing
+	}
+
+	string playerUid = ( ent.IsPlayer() && CombatLog_IsUploadParticipant( ent ) ) ? ent.GetUID() : ""
+	string ownerUid = ( IsValid( ownerPlayer ) && CombatLog_IsUploadParticipant( ownerPlayer ) ) ? ownerPlayer.GetUID() : ""
+	int ownerUnitId = 0
+	if ( IsValid( ownerPlayer ) && ownerPlayer != ent )
+	{
+		TrackedUnit ornull ownerState = CombatLog_EnsureUnitState( ownerPlayer )
+		if ( ownerState != null )
+			ownerUnitId = ( expect TrackedUnit( ownerState ) ).unitId
+	}
+
+	file.nextLife++
+	int lifeId = file.nextLife
+	int unitId = NSCombatLogRegisterUnit( desiredKind, playerUid, ownerUnitId, ownerUid, team, CombatLog_ClassNameFor( ent ), lifeId, parentCastId )
+	if ( unitId <= 0 )
+		return null
+
+	TrackedUnit state
+	state.unitId = unitId
+	state.lifeId = lifeId
+	state.kind = desiredKind
+	state.team = team
+	file.units[key] <- state
+	return state
+}
+
+int function CombatLog_EnsureUnitId( entity ent, int parentCastId = 0 )
+{
+	TrackedUnit ornull st = CombatLog_EnsureUnitState( ent, parentCastId )
+	if ( st == null )
+		return 0
+	return ( expect TrackedUnit( st ) ).unitId
+}
+
+vector function CombatLog_SafeOrigin( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return ZERO_VEC
+	return ent.GetOrigin()
+}
+
+vector function CombatLog_SafeVelocity( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return ZERO_VEC
+	return ent.GetVelocity()
+}
+
+vector function CombatLog_SafeOrient( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return ZERO_VEC
+	if ( ent.IsPlayer() || ent.IsNPC() )
+		return ent.EyeAngles()
+	return ent.GetAngles()
+}
+
+void function CombatLog_SetSourceSpatial( EventParams p, entity ent )
+{
+	if ( !IsValid( ent ) )
+		return
+	p.sourcePos = CombatLog_SafeOrigin( ent )
+	p.hasSourcePos = true
+	p.sourceVel = CombatLog_SafeVelocity( ent )
+	p.hasSourceVel = true
+	p.sourceOrient = CombatLog_SafeOrient( ent )
+	p.hasSourceOrient = true
+}
+
+void function CombatLog_SetTargetSpatial( EventParams p, entity ent )
+{
+	if ( !IsValid( ent ) )
+		return
+	p.targetPos = CombatLog_SafeOrigin( ent )
+	p.hasTargetPos = true
+	p.targetVel = CombatLog_SafeVelocity( ent )
+	p.hasTargetVel = true
+	p.targetOrient = CombatLog_SafeOrient( ent )
+	p.hasTargetOrient = true
+}
+
+int function CombatLog_SafeShield( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return 0
+	if ( ent.IsTitan() )
+	{
+		entity soul = ent.GetTitanSoul()
+		if ( IsValid( soul ) )
+			return maxint( 0, soul.GetShieldHealth() )
+	}
+	if ( ent.IsPlayer() || ent.IsNPC() )
+		return maxint( 0, ent.GetShieldHealth() )
+	return 0
+}
+
+// ============================================================================
+// Core Recording & Mod Callback Dispatch
+// ============================================================================
+int function CombatLog_Record( EventParams p, bool isLifecycle = false )
+{
+	if ( isLifecycle ? !CombatLog_IsLifecycleEnabled() : !CombatLog_IsEnabled() )
+		return -1
+
+	int packedFlags = p.flags
+	if ( p.hasSourcePos )
+		packedFlags = packedFlags | POS_FLAG_SOURCE
+	if ( p.hasTargetPos )
+		packedFlags = packedFlags | POS_FLAG_TARGET
+	if ( p.hasEventPos )
+		packedFlags = packedFlags | POS_FLAG_EVENT
+	if ( p.hasSourceVel )
+		packedFlags = packedFlags | VEL_FLAG_SOURCE
+	if ( p.hasTargetVel )
+		packedFlags = packedFlags | VEL_FLAG_TARGET
+	if ( p.hasSourceOrient )
+		packedFlags = packedFlags | ORIENT_FLAG_SOURCE
+	if ( p.hasTargetOrient )
+		packedFlags = packedFlags | ORIENT_FLAG_TARGET
+
+	int timeMs = int( Time() * 1000.0 )
+	int seq = NSCombatLogRecordEvent(
+		p.kind, timeMs, p.sourceUnit, p.targetUnit, p.rawSourceUnit, p.inflictorUnit, p.castId,
+		p.ability, p.detail, p.damageSourceId, p.damageType, p.customFlags, p.hitGroup, packedFlags,
+		p.amount, p.secondaryAmount, p.incoming, p.overkill, p.hpBefore, p.maxHp, p.shieldBefore,
+		p.sourcePos, p.targetPos, p.eventPos,
+		p.sourceVel, p.targetVel, p.sourceOrient, p.targetOrient,
+		p.oldTeam, p.newTeam
+	)
+
+	if ( seq >= 0 && file.callbacks.len() > 0 )
+		CombatLog_DispatchCallbacks( seq, p.kind )
+
+	return seq
+}
+
+void function CombatLog_DispatchCallbacks( int seq, int kind )
+{
+	int kindBit = 1 << kind
+	table ornull cachedEvent = null
+	foreach ( ModCallbackEntry entry in clone file.callbacks )
+	{
+		if ( entry.kindMask != 0 && ( entry.kindMask & kindBit ) == 0 )
+			continue
+		if ( cachedEvent == null )
+		{
+			cachedEvent = NSCombatLogGetEvent( seq )
+			if ( cachedEvent == null )
+				return
+		}
+		try
+		{
+			entry.func( expect table( cachedEvent ) )
+		}
+		catch ( ex )
+		{
+			// Isolate mod callback errors so core combat logging and gameplay continue unaffected.
+		}
+	}
+}
+
+bool function CombatLog_EmitGlobalState( string detail )
+{
+	if ( !CombatLog_IsLifecycleEnabled() )
+		return false
+	try
+	{
+		EventParams p
+		p.kind = COMBATLOG_UNIT_STATE
+		p.detail = detail
+		return CombatLog_Record( p, true ) >= 0
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+	return false
+}
+
+// ============================================================================
+// Ability Casts, Weapon Discharges, Summons & Causal Linking
+// ============================================================================
+int function CombatLog_AllocateCastId()
+{
+	file.nextCastId++
+	return file.nextCastId
+}
+
+void function CombatLog_RememberCast( entity caster, string ability, int castId )
+{
+	if ( !IsValid( caster ) )
+		return
+	RecentCast rc
+	rc.castId = castId
+	rc.ability = ability
+	rc.time = Time()
+	file.recentCasts[caster] <- rc
+}
+
+int function CombatLog_LookupRecentCast( entity caster, string ability, float maxAge = 0.25 )
+{
+	if ( !IsValid( caster ) || !( caster in file.recentCasts ) )
+		return 0
+	RecentCast rc = file.recentCasts[caster]
+	if ( Time() - rc.time > maxAge )
+		return 0
+	if ( ability == "" || rc.ability == ability )
+		return rc.castId
+	return 0
+}
+
+int function CombatLog_RecordAbilityCastInternal( entity caster, string ability, string slot, vector castPos, bool hasPos, int sourceId = -1, bool isModCustom = false )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( caster ) )
+		return 0
+
+	int casterUnit = CombatLog_EnsureUnitId( caster )
+	if ( casterUnit <= 0 )
+		return 0
+
+	int castId = CombatLog_AllocateCastId()
+	CombatLog_RememberCast( caster, ability, castId )
+
+	EventParams p
+	p.kind = COMBATLOG_ABILITY_CAST
+	p.sourceUnit = casterUnit
+	p.castId = castId
+	p.ability = ability
+	p.detail = slot
+	p.damageSourceId = sourceId
+	p.flags = isModCustom ? COMBATLOG_FLAG_MOD_CUSTOM : 0
+	CombatLog_SetSourceSpatial( p, caster )
+	if ( hasPos )
+	{
+		p.eventPos = castPos
+		p.hasEventPos = true
+	}
+	CombatLog_Record( p )
+	return castId
+}
+
+void function CombatLog_TagAndSummonEntity( entity ent, entity caster, int castId, string ability, bool isProjectile )
+{
+	if ( !IsValid( ent ) )
+		return
+
+	int casterUnit = IsValid( caster ) ? CombatLog_EnsureUnitId( caster ) : 0
+	int spawnedUnit = CombatLog_EnsureUnitId( ent, castId )
+	if ( spawnedUnit <= 0 )
+		return
+
+	if ( ent.s != null )
+	{
+		table meta = expect table( ent.s )
+		if ( castId > 0 )
+			meta.combatLogCastId <- castId
+		meta.combatLogUnitId <- spawnedUnit
+		if ( ability != "" )
+			meta.combatLogAbility <- ability
+	}
+
+	if ( isProjectile )
+		file.trackedProjectiles[ent] <- true
+	else
+		file.trackedSummons[ent] <- true
+
+	EventParams p
+	p.kind = COMBATLOG_SUMMON
+	p.sourceUnit = casterUnit
+	p.targetUnit = spawnedUnit
+	p.castId = castId
+	p.ability = ability != "" ? ability : CombatLog_ClassNameFor( ent )
+	p.detail = isProjectile ? "projectile" : "summon"
+	if ( IsValid( caster ) )
+		CombatLog_SetSourceSpatial( p, caster )
+	CombatLog_SetTargetSpatial( p, ent )
+	CombatLog_Record( p )
+}
+
+void function CombatLog_OnGrenadeLaunched( entity weapon, entity grenade, vector attackPos )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( weapon ) || !IsValid( grenade ) )
+		return
+	try
+	{
+		entity caster = weapon.GetWeaponOwner()
+		if ( !IsValid( caster ) )
+			caster = grenade.GetOwner()
+		string ability = weapon.GetWeaponClassName()
+		if ( ability == "" )
+			ability = grenade.ProjectileGetWeaponClassName()
+		int sourceId = weapon.GetDamageSourceID()
+
+		int castId = CombatLog_RecordAbilityCastInternal( caster, ability, "ordnance", attackPos, true, sourceId, false )
+		CombatLog_TagAndSummonEntity( grenade, caster, castId, ability, true )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnOffhandUsed( entity player, entity offhandWeapon, int offhandIndex )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( player ) || !IsValid( offhandWeapon ) )
+		return
+	try
+	{
+		string ability = offhandWeapon.GetWeaponClassName()
+		// Grenade_Launch already recorded this cast moments earlier in the same tick.
+		if ( CombatLog_LookupRecentCast( player, ability, 0.05 ) > 0 )
+			return
+
+		string slot = "offhand"
+		if ( offhandIndex == OFFHAND_EQUIPMENT && player.IsTitan() )
+			slot = "titan_core"
+		else if ( offhandIndex == OFFHAND_LEFT )
+			slot = player.IsTitan() ? "titan_defensive" : "tactical"
+		else if ( offhandIndex == OFFHAND_RIGHT )
+			slot = player.IsTitan() ? "titan_ordnance" : "ordnance"
+		else if ( offhandIndex == OFFHAND_ANTIRODEO )
+			slot = "titan_utility"
+
+		CombatLog_RecordAbilityCastInternal( player, ability, slot, ZERO_VEC, false, offhandWeapon.GetDamageSourceID(), false )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnBoostUsed( entity player, string boostRef )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( player ) )
+		return
+	try
+	{
+		CombatLog_RecordAbilityCastInternal( player, boostRef, "boost", ZERO_VEC, false, -1, false )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnAbilitySignal( entity player, string category, string action, float duration = 0.0 )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( player ) || action == "" )
+		return
+	try
+	{
+		// Avoid duplicating casts already emitted by Grenade_Launch or PlayerUsedOffhand in this tick.
+		if ( CombatLog_LookupRecentCast( player, action, 0.05 ) > 0 )
+			return
+
+		if ( action == "embark" || action == "disembark" )
+			return // Recorded via OnPilotBecomesTitan / OnTitanBecomesPilot
+
+		string slot = category != "" ? category : "ability"
+		CombatLog_RecordAbilityCastInternal( player, action, slot, ZERO_VEC, false, -1, false )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+// A successful projectile creation or one whole synchronous ShotgunBlast, including misses.
+// Returns the previous volley castId so a nested blast cannot overwrite its caller's scope.
+int function CombatLog_OnWeaponFire( entity weapon, entity projectile )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( weapon ) )
+		return -1
+	try
+	{
+		entity shooter = weapon.GetWeaponOwner()
+		if ( !IsValid( shooter ) )
+			return -1
+		int shooterUnit = CombatLog_EnsureUnitId( shooter )
+		if ( shooterUnit <= 0 )
+			return -1
+
+		int castId = CombatLog_AllocateCastId()
+		string ability = weapon.GetWeaponClassName()
+
+		EventParams p
+		p.kind = COMBATLOG_WEAPON_FIRE
+		p.sourceUnit = shooterUnit
+		p.castId = castId
+		p.ability = ability
+		p.detail = IsValid( projectile ) ? "projectile" : "volley"
+		p.damageSourceId = weapon.GetDamageSourceID()
+		CombatLog_SetSourceSpatial( p, shooter )
+		CombatLog_Record( p )
+
+		if ( IsValid( projectile ) )
+		{
+			CombatLog_TagAndSummonEntity( projectile, shooter, castId, ability, true )
+			return -1
+		}
+
+		int previous = ( weapon in file.volleys ) ? file.volleys[weapon] : 0
+		file.volleys[weapon] <- castId
+		return previous
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+	return -1
+}
+
+void function CombatLog_EndVolley( entity weapon, int previous )
+{
+	if ( !IsValid( weapon ) )
+		return
+	try
+	{
+		if ( previous > 0 )
+			file.volleys[weapon] <- previous
+		else if ( previous == 0 && ( weapon in file.volleys ) )
+			delete file.volleys[weapon]
+	}
+	catch ( ex ) {}
+}
+
+// Like PROTO_InitTrackedProjectile, wait for the engine to assign the weapon class.
+// ProjectileGetWeaponClassName during CodeCallback_OnSpawned can crash native code;
+// a script try/catch cannot recover. Explicit fire/grenade hooks run first.
+void function CombatLog_TrackSpawnedProjectile( entity ent )
+{
+	ent.EndSignal( "OnDestroy" )
+	WaitFrame()
+	if ( !IsValid( ent ) || !CombatLog_IsEnabled() || ( ent in file.trackedProjectiles ) )
+		return
+
+	try
+	{
+		// Skip if already tagged by CombatLog_OnGrenadeLaunched or CombatLog_OnWeaponFire.
+		if ( ent.s != null )
+		{
+			table meta = expect table( ent.s )
+			if ( "combatLogUnitId" in meta )
+				return
+		}
+		entity caster = CombatLog_ResolveOwnerPlayer( ent )
+		if ( !IsValid( caster ) )
+			caster = ent.GetOwner()
+		string ability = ent.ProjectileGetWeaponClassName()
+		int castId = CombatLog_LookupRecentCast( caster, ability, 0.25 )
+		if ( castId <= 0 && IsValid( caster ) && ability != "" )
+		{
+			// Vanilla or third-party mod projectile fired without an explicit hook: link automatically!
+			castId = CombatLog_AllocateCastId()
+			int casterUnit = CombatLog_EnsureUnitId( caster )
+			EventParams fp
+			fp.kind = COMBATLOG_WEAPON_FIRE
+			fp.sourceUnit = casterUnit
+			fp.castId = castId
+			fp.ability = ability
+			fp.detail = "projectile"
+			fp.damageSourceId = ent.ProjectileGetDamageSourceID()
+			CombatLog_SetSourceSpatial( fp, caster )
+			CombatLog_Record( fp )
+		}
+		CombatLog_TagAndSummonEntity( ent, caster, castId, ability, true )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnEntitySpawned( entity ent )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( ent ) )
+		return
+	try
+	{
+		if ( ent.IsProjectile() )
+		{
+			thread CombatLog_TrackSpawnedProjectile( ent )
+			return
+		}
+
+		if ( ent.IsNPC() )
+		{
+			entity owner = CombatLog_ResolveOwnerPlayer( ent )
+			if ( IsValid( owner ) )
+			{
+				int castId = CombatLog_LookupRecentCast( owner, "", 1.5 )
+				CombatLog_TagAndSummonEntity( ent, owner, castId, CombatLog_ClassNameFor( ent ), false )
+			}
+			else
+			{
+				// Unowned AI combatant (grunt, spectre, reaper, stalker, AI titan, mod boss NPC)
+				int npcUnit = CombatLog_EnsureUnitId( ent )
+				if ( npcUnit > 0 )
+				{
+					EventParams sp
+					sp.kind = COMBATLOG_UNIT_STATE
+					sp.targetUnit = npcUnit
+					sp.detail = "spawn"
+					CombatLog_SetTargetSpatial( sp, ent )
+					CombatLog_Record( sp )
+				}
+			}
+		}
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnEntityDestroyed( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return
+	if ( ent in file.gravStarPulled )
+	{
+		CombatLog_ReleaseGravityStarPulls( ent )
+		delete file.gravStarPulled[ent]
+	}
+	if ( ent in file.trackedProjectiles )
+		delete file.trackedProjectiles[ent]
+	if ( ent in file.trackedSummons )
+		delete file.trackedSummons[ent]
+}
+
+// Immediately sample auras right after damageSourceIdCallbacks so CC debuffs applied during
+// hits (e.g. Ronin Arc Wave Q, Monarch Energy Siphon, Arc Grenade, modded CC weapons) are
+// attributed directly to the attacker, inflictor, castId, and ability.
+void function CombatLog_OnPostDamageCallbacks( entity victim, var damageInfo )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( victim ) )
+		return
+	try
+	{
+		entity attacker = DamageInfo_GetAttacker( damageInfo )
+		entity inflictor = DamageInfo_GetInflictor( damageInfo )
+		entity weapon = DamageInfo_GetWeapon( damageInfo )
+		int castId = 0
+		int inflictorUnit = 0
+		string ability = ""
+		if ( IsValid( weapon ) )
+			ability = weapon.GetWeaponClassName()
+		else if ( IsValid( inflictor ) && inflictor.IsProjectile() )
+			ability = inflictor.ProjectileGetWeaponClassName()
+		if ( ability == "" )
+		{
+			int srcId = DamageInfo_GetDamageSourceIdentifier( damageInfo )
+			if ( DamageSourceIDHasString( srcId ) )
+				ability = DamageSourceIDToString( srcId )
+		}
+		if ( IsValid( inflictor ) && inflictor.s != null )
+		{
+			table meta = expect table( inflictor.s )
+			if ( "combatLogCastId" in meta )
+				castId = expect int( meta.combatLogCastId )
+			if ( "combatLogUnitId" in meta )
+				inflictorUnit = expect int( meta.combatLogUnitId )
+		}
+		CombatLog_SampleUnitAuras( victim, false, attacker, inflictorUnit, castId, ability )
+	}
+	catch ( ex ) {}
+}
+
+// ============================================================================
+// Damage, Mitigation, Heal, Kill & Lifecycle Hooks
+// ============================================================================
+bool function CombatLog_HeadshotEligible( var damageInfo, entity weapon, entity projectile )
+{
+	entity attacker = DamageInfo_GetAttacker( damageInfo )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() || attacker.IsTitan() )
+		return false
+	float distance = DamageInfo_GetDistFromAttackOrigin( damageInfo )
+	if ( IsValid( weapon ) )
+		return weapon.GetAllowHeadShots() && distance <= weapon.GetMaxDamageFarDist()
+	if ( IsValid( projectile ) && projectile.IsProjectile() )
+		return projectile.GetProjectileAllowHeadShots() && distance <= projectile.GetProjectileWeaponSettingFloat( eWeaponVar.damage_far_distance )
+	return false
+}
+
+void function CombatLog_PopulateDamageCause( EventParams p, entity victim, var damageInfo )
+{
+	p.damageSourceId = DamageInfo_GetDamageSourceIdentifier( damageInfo )
+	if ( DamageSourceIDHasString( p.damageSourceId ) )
+		p.detail = DamageSourceIDToString( p.damageSourceId )
+	p.damageType = DamageInfo_GetDamageType( damageInfo )
+	p.customFlags = DamageInfo_GetCustomDamageType( damageInfo )
+	p.hitGroup = DamageInfo_GetHitGroup( damageInfo )
+
+	if ( p.customFlags & DF_HEADSHOT )
+		p.flags = p.flags | COMBATLOG_FLAG_HEADSHOT
+	if ( p.customFlags & DF_CRITICAL )
+		p.flags = p.flags | COMBATLOG_FLAG_CRITICAL
+	if ( p.customFlags & DF_DOOMED_HEALTH_LOSS )
+		p.flags = p.flags | COMBATLOG_FLAG_NON_CREDIT
+	entity rawAttacker = DamageInfo_GetAttacker( damageInfo )
+	if ( IsValid( rawAttacker ) && rawAttacker.IsPlayer() && rawAttacker.IsTitan() && rawAttacker.ContextAction_IsMeleeExecution() )
+		p.flags = p.flags | COMBATLOG_FLAG_NON_CREDIT
+	if ( victim.IsNPC() && victim.IsTitan() && ( p.customFlags & DF_EXPLOSION ) )
+	{
+		entity soul = victim.GetTitanSoul()
+		if ( IsValid( soul ) && soul.IsEjecting() )
+			p.flags = p.flags | COMBATLOG_FLAG_NON_CREDIT
+	}
+
+	entity weapon = DamageInfo_GetWeapon( damageInfo )
+	entity inflictor = DamageInfo_GetInflictor( damageInfo )
+	if ( IsValid( weapon ) )
+		p.ability = weapon.GetWeaponClassName()
+	else if ( IsValid( inflictor ) && inflictor.IsProjectile() )
+		p.ability = inflictor.ProjectileGetWeaponClassName()
+
+	// Link causal castId & inflictorUnit from projectile / deployable / volley.
+	if ( IsValid( inflictor ) )
+	{
+		if ( inflictor.s != null )
+		{
+			table meta = expect table( inflictor.s )
+			if ( "combatLogCastId" in meta )
+				p.castId = expect int( meta.combatLogCastId )
+			if ( "combatLogUnitId" in meta )
+				p.inflictorUnit = expect int( meta.combatLogUnitId )
+			if ( p.ability == "" && ( "combatLogAbility" in meta ) )
+				p.ability = expect string( meta.combatLogAbility )
+		}
+		if ( p.inflictorUnit == 0 && ( inflictor.IsProjectile() || inflictor.IsNPC() || inflictor.IsTitan() ) )
+			p.inflictorUnit = CombatLog_EnsureUnitId( inflictor )
+	}
+	if ( p.castId == 0 && IsValid( weapon ) && ( weapon in file.volleys ) )
+		p.castId = file.volleys[weapon]
+
+	if ( p.ability == "" && p.detail != "" )
+		p.ability = p.detail
+
+	if ( p.castId > 0 && !( p.customFlags & DF_EXPLOSION ) )
+	{
+		if ( victim.IsTitan() )
+		{
+			if ( CritWeaponInDamageInfo( damageInfo ) )
+				p.flags = p.flags | COMBATLOG_FLAG_CRIT_ELIGIBLE
+		}
+		else if ( CombatLog_HeadshotEligible( damageInfo, weapon, inflictor ) )
+		{
+			p.flags = p.flags | COMBATLOG_FLAG_HS_ELIGIBLE
+		}
+	}
+
+	vector hitPos = DamageInfo_GetDamagePosition( damageInfo )
+	if ( hitPos != ZERO_VEC )
+	{
+		p.eventPos = hitPos
+		p.hasEventPos = true
+	}
+}
+
+void function CombatLog_PopulateAttacker( EventParams p, entity attacker, entity victim, entity inflictor )
+{
+	entity effectiveSource = attacker
+	if ( !IsValid( effectiveSource ) && IsValid( inflictor ) )
+		effectiveSource = CombatLog_ResolveOwnerPlayer( inflictor )
+
+	if ( IsValid( effectiveSource ) )
+	{
+		// If an auto-titan or player summon dealt damage, keep inflictorUnit on the summon/titan
+		// and attribute sourceUnit to the owning player/body while preserving full ownership.
+		entity ownerPlayer = CombatLog_ResolveOwnerPlayer( effectiveSource )
+		if ( !effectiveSource.IsPlayer() && IsValid( ownerPlayer ) )
+		{
+			if ( p.inflictorUnit == 0 )
+				p.inflictorUnit = CombatLog_EnsureUnitId( effectiveSource )
+			p.sourceUnit = CombatLog_EnsureUnitId( ownerPlayer )
+			CombatLog_SetSourceSpatial( p, effectiveSource )
+		}
+		else
+		{
+			p.sourceUnit = CombatLog_EnsureUnitId( effectiveSource )
+			CombatLog_SetSourceSpatial( p, effectiveSource )
+		}
+
+		if ( IsValid( victim ) )
+		{
+			entity victimOwner = CombatLog_ResolveOwnerPlayer( victim )
+			entity srcOwner = IsValid( ownerPlayer ) ? ownerPlayer : effectiveSource
+			if ( srcOwner == victim || ( IsValid( victimOwner ) && srcOwner == victimOwner ) )
+				p.flags = p.flags | COMBATLOG_FLAG_SELF_AFFECT
+			else if ( effectiveSource.GetTeam() == victim.GetTeam() && victim.GetTeam() > 0 )
+				p.flags = p.flags | COMBATLOG_FLAG_FRIENDLY_FIRE
+		}
+	}
+}
+
+void function CombatLog_OnDamage( entity victim, var damageInfo, float incoming, float shieldLoss, bool dooming )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( victim ) )
+		return
+	try
+	{
+		TrackedUnit ornull victimState = CombatLog_EnsureUnitState( victim )
+		if ( victimState == null )
+			return
+		TrackedUnit vs = expect TrackedUnit( victimState )
+		if ( vs.ended )
+			return
+
+		int hpBefore = maxint( 0, victim.GetHealth() )
+		int maxHp = maxint( 0, victim.GetMaxHealth() )
+		float rawDamage = max( 0.0, DamageInfo_GetDamage( damageInfo ) )
+		float appliedHp = min( float( hpBefore ), rawDamage )
+		float overkill = max( 0.0, rawDamage - float( hpBefore ) )
+		float shield = max( 0.0, shieldLoss )
+		if ( appliedHp <= 0.0 && shield <= 0.0 && !dooming )
+			return
+
+		EventParams p
+		p.kind = COMBATLOG_DAMAGE
+		p.targetUnit = vs.unitId
+		CombatLog_SetTargetSpatial( p, victim )
+		p.incoming = incoming
+		p.amount = appliedHp
+		p.secondaryAmount = shield
+		p.overkill = overkill
+		p.hpBefore = hpBefore
+		p.maxHp = maxHp
+		p.shieldBefore = CombatLog_SafeShield( victim ) + int( shield )
+
+		CombatLog_PopulateDamageCause( p, victim, damageInfo )
+		CombatLog_PopulateAttacker( p, DamageInfo_GetAttacker( damageInfo ), victim, DamageInfo_GetInflictor( damageInfo ) )
+
+		if ( dooming )
+			p.flags = p.flags | COMBATLOG_FLAG_DOOMING
+		if ( overkill > 0.0 )
+			p.flags = p.flags | COMBATLOG_FLAG_OVERKILL
+		if ( victim.IsTitan() && !dooming )
+		{
+			entity soul = victim.GetTitanSoul()
+			if ( IsValid( soul ) && soul.IsDoomed() )
+				p.flags = p.flags | COMBATLOG_FLAG_DOOMED_RESERVE
+		}
+
+		CombatLog_Record( p )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnEntityDamage( entity ent, var damageInfo, float incoming )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( ent ) )
+		return
+	// Only log non-character entity damage for tracked summons/deployables/projectiles (not random props).
+	if ( !( ent in file.trackedSummons ) && !( ent in file.trackedProjectiles ) )
+		return
+	CombatLog_OnDamage( ent, damageInfo, incoming, 0.0, false )
+}
+
+void function CombatLog_CaptureOverflow( entity victim, var damageInfo, float overflow )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( victim ) || overflow <= 0.0 )
+		return
+	try
+	{
+		entity key = CombatLog_UnitKey( victim )
+		if ( !IsValid( key ) )
+			return
+
+		EventParams tmp
+		CombatLog_PopulateDamageCause( tmp, victim, damageInfo )
+		CombatLog_PopulateAttacker( tmp, DamageInfo_GetAttacker( damageInfo ), victim, DamageInfo_GetInflictor( damageInfo ) )
+
+		CombatOverflow ov
+		ov.sourceUnit = tmp.sourceUnit
+		ov.inflictorUnit = tmp.inflictorUnit
+		ov.castId = tmp.castId
+		ov.ability = tmp.ability
+		ov.detail = tmp.detail
+		ov.damageSourceId = tmp.damageSourceId
+		ov.damageType = tmp.damageType
+		ov.customFlags = tmp.customFlags
+		ov.hitGroup = tmp.hitGroup
+		ov.flags = tmp.flags
+		ov.overflow = overflow
+		ov.sourcePos = tmp.sourcePos
+		ov.hasSourcePos = tmp.hasSourcePos
+		ov.sourceVel = tmp.sourceVel
+		ov.hasSourceVel = tmp.hasSourceVel
+		ov.sourceOrient = tmp.sourceOrient
+		ov.hasSourceOrient = tmp.hasSourceOrient
+		ov.eventPos = tmp.eventPos
+		ov.hasEventPos = tmp.hasEventPos
+		file.overflows[key] <- ov
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_EmitOverflow( entity victim, int reserveMaxHp )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( victim ) || reserveMaxHp <= 0 )
+		return
+	try
+	{
+		entity key = CombatLog_UnitKey( victim )
+		if ( !IsValid( key ) || !( key in file.overflows ) )
+			return
+		CombatOverflow ov = file.overflows[key]
+		delete file.overflows[key]
+
+		int victimUnit = CombatLog_EnsureUnitId( victim )
+		if ( victimUnit <= 0 )
+			return
+
+		float applied = min( float( reserveMaxHp ), max( 0.0, ov.overflow ) )
+		if ( applied <= 0.0 )
+			return
+
+		EventParams p
+		p.kind = COMBATLOG_DAMAGE
+		p.sourceUnit = ov.sourceUnit
+		p.targetUnit = victimUnit
+		p.inflictorUnit = ov.inflictorUnit
+		p.castId = ov.castId
+		p.ability = ov.ability
+		p.detail = ov.detail
+		p.damageSourceId = ov.damageSourceId
+		p.damageType = ov.damageType
+		p.customFlags = ov.customFlags
+		p.hitGroup = ov.hitGroup
+		p.flags = ov.flags | COMBATLOG_FLAG_DOOMED_RESERVE
+		p.incoming = ov.overflow
+		p.amount = applied
+		p.overkill = max( 0.0, ov.overflow - float( reserveMaxHp ) )
+		if ( p.overkill > 0.0 )
+			p.flags = p.flags | COMBATLOG_FLAG_OVERKILL
+		p.hpBefore = reserveMaxHp
+		p.maxHp = reserveMaxHp
+		p.sourcePos = ov.sourcePos
+		p.hasSourcePos = ov.hasSourcePos
+		p.sourceVel = ov.sourceVel
+		p.hasSourceVel = ov.hasSourceVel
+		p.sourceOrient = ov.sourceOrient
+		p.hasSourceOrient = ov.hasSourceOrient
+		CombatLog_SetTargetSpatial( p, victim )
+		p.eventPos = ov.eventPos
+		p.hasEventPos = ov.hasEventPos
+		CombatLog_Record( p )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnKill( entity victim, entity credited, var damageInfo )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( victim ) )
+		return
+	try
+	{
+		TrackedUnit ornull victimState = CombatLog_EnsureUnitState( victim )
+		if ( victimState == null )
+			return
+		TrackedUnit vs = expect TrackedUnit( victimState )
+		if ( vs.ended )
+			return
+
+		// Sample final auras for victim and killer right before death.
+		CombatLog_SampleUnitAuras( victim )
+		if ( IsValid( credited ) && credited != victim )
+			CombatLog_SampleUnitAuras( credited, true )
+
+		EventParams p
+		p.kind = COMBATLOG_KILL
+		p.targetUnit = vs.unitId
+		CombatLog_SetTargetSpatial( p, victim )
+		p.maxHp = maxint( 0, victim.GetMaxHealth() )
+
+		CombatLog_PopulateDamageCause( p, victim, damageInfo )
+		entity rawAttacker = DamageInfo_GetAttacker( damageInfo )
+		CombatLog_PopulateAttacker( p, credited, victim, DamageInfo_GetInflictor( damageInfo ) )
+
+		if ( IsValid( rawAttacker ) && rawAttacker != credited )
+			p.rawSourceUnit = CombatLog_EnsureUnitId( rawAttacker )
+
+		// Record active weapon mods on the killing weapon/projectile as buff context if present.
+		entity weapon = DamageInfo_GetWeapon( damageInfo )
+		entity projectile = DamageInfo_GetInflictor( damageInfo )
+		if ( IsValid( credited ) && ( IsValid( weapon ) || ( IsValid( projectile ) && projectile.IsProjectile() ) ) )
+		{
+			int killerUnit = CombatLog_EnsureUnitId( credited )
+			vector killerPos = CombatLog_SafeOrigin( credited )
+			vector killerVel = CombatLog_SafeVelocity( credited )
+			vector killerOrient = CombatLog_SafeOrient( credited )
+			foreach ( string mod in GetWeaponModsFromDamageInfo( damageInfo ) )
+			{
+				EventParams mp
+				mp.kind = COMBATLOG_AURA_APPLIED
+				mp.sourceUnit = killerUnit
+				mp.targetUnit = killerUnit
+				mp.ability = p.ability
+				mp.detail = "killmod:" + mod
+				mp.flags = COMBATLOG_FLAG_AURA_BUFF
+				mp.amount = 1.0
+				mp.targetPos = killerPos
+				mp.hasTargetPos = true
+				mp.targetVel = killerVel
+				mp.hasTargetVel = true
+				mp.targetOrient = killerOrient
+				mp.hasTargetOrient = true
+				CombatLog_Record( mp )
+			}
+		}
+
+		vs.ended = true
+		CombatLog_Record( p )
+
+		// Expire all active auras on the dead unit (WoW-style clean aura closure).
+		CombatLog_ClearUnitAuras( victim, vs )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnEntityKilled( entity ent, var damageInfo )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( ent ) )
+		return
+	if ( ent.IsPlayer() || ent.IsNPC() )
+		return // Handled by PlayerOrNPCKilled
+	if ( !( ent in file.trackedSummons ) && !( ent in file.trackedProjectiles ) )
+		return
+	CombatLog_OnKill( ent, DamageInfo_GetAttacker( damageInfo ), damageInfo )
+}
+
+void function CombatLog_OnMitigation( entity victim, var damageInfo, float beforeDamage, string reason )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( victim ) )
+		return
+	float afterDamage = max( 0.0, DamageInfo_GetDamage( damageInfo ) )
+	if ( beforeDamage <= afterDamage )
+		return
+	try
+	{
+		int victimUnit = CombatLog_EnsureUnitId( victim )
+		if ( victimUnit <= 0 )
+			return
+
+		EventParams p
+		p.kind = COMBATLOG_MITIGATION
+		p.targetUnit = victimUnit
+		CombatLog_SetTargetSpatial( p, victim )
+		p.incoming = beforeDamage
+		p.amount = beforeDamage - afterDamage
+		CombatLog_PopulateDamageCause( p, victim, damageInfo )
+		CombatLog_PopulateAttacker( p, DamageInfo_GetAttacker( damageInfo ), victim, DamageInfo_GetInflictor( damageInfo ) )
+		p.detail = reason
+		CombatLog_Record( p )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnIntercept( entity defender, entity attacker, int damageSourceId, string weaponName, string reason, vector contactPos = < 0, 0, 0 > )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( defender ) )
+		return
+	try
+	{
+		int defenderUnit = CombatLog_EnsureUnitId( defender )
+		if ( defenderUnit <= 0 )
+			return
+
+		EventParams p
+		p.kind = COMBATLOG_MITIGATION
+		p.targetUnit = defenderUnit
+		CombatLog_SetTargetSpatial( p, defender )
+		p.damageSourceId = damageSourceId
+		p.ability = weaponName
+		p.detail = reason
+		CombatLog_PopulateAttacker( p, attacker, defender, null )
+		if ( contactPos != ZERO_VEC )
+		{
+			p.eventPos = contactPos
+			p.hasEventPos = true
+		}
+		CombatLog_Record( p )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnBarrierDamage( entity vortexSphere, entity attacker, float damage, string weaponName = "", int damageSourceId = 0, vector contactPos = < 0, 0, 0 >, string reason = "barrier_damage" )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( vortexSphere ) || damage <= 0.0 )
+		return
+	try
+	{
+		if ( vortexSphere.IsInvulnerable() )
+			return
+
+		int hpBefore = maxint( 0, vortexSphere.GetHealth() )
+		int maxHp = maxint( 0, vortexSphere.GetMaxHealth() )
+		if ( hpBefore <= 0 )
+			return
+
+		TrackedUnit ornull vsOpt = CombatLog_EnsureUnitState( vortexSphere )
+		if ( vsOpt == null )
+			return
+		TrackedUnit vs = expect TrackedUnit( vsOpt )
+
+		float applied = min( float( hpBefore ), damage )
+		float overkill = max( 0.0, damage - applied )
+		bool broke = ( damage >= float( hpBefore ) )
+
+		EventParams p
+		p.kind = COMBATLOG_DAMAGE
+		p.targetUnit = vs.unitId
+		CombatLog_SetTargetSpatial( p, vortexSphere )
+		p.damageSourceId = damageSourceId
+		p.ability = weaponName
+		if ( p.ability == "" && damageSourceId != 0 && DamageSourceIDHasString( damageSourceId ) )
+			p.ability = DamageSourceIDToString( damageSourceId )
+		p.detail = broke ? "barrier_break" : reason
+		p.incoming = damage
+		p.amount = applied
+		p.overkill = overkill
+		p.hpBefore = hpBefore
+		p.maxHp = maxHp
+		if ( overkill > 0.0 )
+			p.flags = p.flags | COMBATLOG_FLAG_OVERKILL
+		if ( IsValid( attacker ) )
+			p.castId = CombatLog_LookupRecentCast( attacker, p.ability, 0.5 )
+		CombatLog_PopulateAttacker( p, attacker, vortexSphere, null )
+		if ( contactPos != ZERO_VEC )
+		{
+			p.eventPos = contactPos
+			p.hasEventPos = true
+		}
+		CombatLog_Record( p )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnHeal( entity target, entity healer, int hpBefore, int shieldBefore, string reason )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( target ) )
+		return
+	try
+	{
+		TrackedUnit ornull targetState = CombatLog_EnsureUnitState( target )
+		if ( targetState == null )
+			return
+		TrackedUnit ts = expect TrackedUnit( targetState )
+		if ( ts.ended )
+			return
+
+		float hpGain = float( maxint( 0, target.GetHealth() - hpBefore ) )
+		float shieldGain = 0.0
+		if ( shieldBefore >= 0 )
+			shieldGain = float( maxint( 0, CombatLog_SafeShield( target ) - shieldBefore ) )
+		if ( hpGain <= 0.0 && shieldGain <= 0.0 )
+			return
+
+		EventParams p
+		p.kind = COMBATLOG_HEAL
+		p.targetUnit = ts.unitId
+		CombatLog_SetTargetSpatial( p, target )
+		p.ability = reason
+		p.detail = reason
+		p.amount = hpGain
+		p.secondaryAmount = shieldGain
+		p.hpBefore = maxint( 0, hpBefore )
+		p.maxHp = maxint( 0, target.GetMaxHealth() )
+		p.shieldBefore = maxint( 0, shieldBefore )
+
+		if ( IsValid( healer ) )
+		{
+			p.sourceUnit = CombatLog_EnsureUnitId( healer )
+			CombatLog_SetSourceSpatial( p, healer )
+			if ( healer == target )
+				p.flags = p.flags | COMBATLOG_FLAG_SELF_AFFECT
+		}
+		CombatLog_Record( p )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+void function CombatLog_OnUnitState( entity body, string stateName, entity actor = null )
+{
+	bool isLifecycle = stateName == "connect" || stateName == "disconnect"
+	if ( isLifecycle ? !CombatLog_IsLifecycleEnabled() : !CombatLog_IsEnabled() )
+		return
+	if ( !IsValid( body ) )
+		return
+	try
+	{
+		int bodyUnit = CombatLog_EnsureUnitId( body )
+		if ( bodyUnit <= 0 )
+			return
+
+		EventParams p
+		p.kind = COMBATLOG_UNIT_STATE
+		p.targetUnit = bodyUnit
+		p.detail = stateName
+		p.hpBefore = maxint( 0, body.GetHealth() )
+		p.maxHp = maxint( 0, body.GetMaxHealth() )
+		p.shieldBefore = CombatLog_SafeShield( body )
+		bool hasKinematics = !isLifecycle
+		if ( hasKinematics )
+		{
+			CombatLog_SetTargetSpatial( p, body )
+		}
+		else
+		{
+			p.targetPos = CombatLog_SafeOrigin( body )
+			p.hasTargetPos = true
+		}
+		if ( IsValid( actor ) )
+		{
+			p.sourceUnit = CombatLog_EnsureUnitId( actor )
+			if ( hasKinematics )
+			{
+				CombatLog_SetSourceSpatial( p, actor )
+			}
+			else
+			{
+				p.sourcePos = CombatLog_SafeOrigin( actor )
+				p.hasSourcePos = true
+			}
+		}
+		CombatLog_Record( p, isLifecycle )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+}
+
+int function CombatLog_RecordTeamSwitchInternal( entity target, int oldTeam, int newTeam, string reason, bool isModCustom )
+{
+	if ( !CombatLog_IsLifecycleEnabled() || !IsValid( target ) || oldTeam < 0 || newTeam < 0 || oldTeam == newTeam )
+		return -1
+	try
+	{
+		entity key = CombatLog_UnitKey( target )
+		int prevUnitId = 0
+		if ( IsValid( key ) && ( key in file.units ) )
+			prevUnitId = file.units[key].unitId
+
+		int newUnitId = CombatLog_EnsureUnitId( target )
+		if ( newUnitId <= 0 )
+			return -1
+
+		EventParams p
+		p.kind = COMBATLOG_TEAM_SWITCH
+		p.sourceUnit = ( prevUnitId > 0 && prevUnitId != newUnitId ) ? prevUnitId : 0
+		p.targetUnit = newUnitId
+		p.detail = reason != "" ? reason : "team_switch"
+		p.flags = isModCustom ? COMBATLOG_FLAG_MOD_CUSTOM : 0
+		p.oldTeam = oldTeam
+		p.newTeam = newTeam
+		p.hpBefore = maxint( 0, target.GetHealth() )
+		p.maxHp = maxint( 0, target.GetMaxHealth() )
+		p.shieldBefore = CombatLog_SafeShield( target )
+		if ( IsAlive( target ) )
+		{
+			CombatLog_SetTargetSpatial( p, target )
+		}
+		else
+		{
+			p.targetPos = CombatLog_SafeOrigin( target )
+			p.hasTargetPos = true
+		}
+		return CombatLog_Record( p, true )
+	}
+	catch ( ex )
+	{
+		if ( NSCombatLogUploadArmed() )
+			NSCombatLogMarkIncomplete()
+	}
+	return -1
+}
+
+void function CombatLog_SyncPlayerTeam( entity player, string reason = "team_switch" )
+{
+	if ( !IsValid( player ) || !player.IsPlayer() )
+		return
+
+	int newTeam = player.GetTeam()
+	if ( newTeam <= 0 )
+		return
+
+	// Ignore pre-connect team setup before the player finishes joining.
+	if ( !player.IsBot() && !player.hasConnected )
+	{
+		file.playerTeams[player] <- newTeam
+		return
+	}
+
+	if ( !( player in file.playerTeams ) )
+	{
+		file.playerTeams[player] <- newTeam
+		return
+	}
+
+	int oldTeam = file.playerTeams[player]
+	if ( oldTeam == newTeam )
+		return
+
+	// Keep the old team until the log accepts the switch, so a refused one is retried at the next sync.
+	if ( CombatLog_RecordTeamSwitchInternal( player, oldTeam, newTeam, reason, false ) >= 0 )
+		file.playerTeams[player] <- newTeam
+}
+
+void function CombatLog_OnPlayerChangedTeam( entity player )
+{
+	CombatLog_SyncPlayerTeam( player, "team_switch" )
+}
+
+void function CombatLog_OnPlayerRespawned( entity player )
+{
+	if ( !IsValid( player ) )
+		return
+	CombatLog_SyncPlayerTeam( player )
+	// Player entities persist across deaths; create a fresh unit life on respawn.
+	if ( player in file.units )
+		delete file.units[player]
+	CombatLog_OnUnitState( player, "spawn" )
+}
+
+void function CombatLog_OnPilotBecomesTitan( entity pilot, entity npcTitan )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( pilot ) )
+		return
+	CombatLog_OnUnitState( pilot, "embark", pilot )
+}
+
+void function CombatLog_OnTitanBecomesPilot( entity pilot, entity npcTitan )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( pilot ) )
+		return
+	CombatLog_OnUnitState( pilot, "disembark", pilot )
+	if ( IsValid( npcTitan ) )
+		CombatLog_EnsureUnitState( npcTitan )
+}
+
+void function CombatLog_OnClientConnected( entity player )
+{
+	if ( !IsValid( player ) )
+		return
+	int team = player.GetTeam()
+	if ( team > 0 && !( player in file.playerTeams ) )
+		file.playerTeams[player] <- team
+	CombatLog_OnUnitState( player, "connect" )
+}
+
+void function CombatLog_OnClientDisconnected( entity player )
+{
+	if ( !IsValid( player ) )
+		return
+	CombatLog_SyncPlayerTeam( player )
+	CombatLog_OnUnitState( player, "disconnect" )
+	if ( player in file.playerTeams )
+		delete file.playerTeams[player]
+}
+
+// ============================================================================
+// Immediate Aura Hooks & Periodic Aura Diff Tracker (Buffs & Debuffs)
+// ============================================================================
+int function CombatLog_AuraFlagFor( string auraName )
+{
+	int auraType = COMBATLOG_AURA_NEUTRAL
+	if ( auraName in file.auraTypes )
+	{
+		auraType = file.auraTypes[auraName]
+	}
+	else if ( auraName.find( "weapon_mod:" ) == 0 || auraName.find( "player_mod:" ) == 0 || auraName.find( "killmod:" ) == 0 )
+	{
+		auraType = COMBATLOG_AURA_BUFF
+	}
+	else if ( auraName.find( "body_" ) == 0 )
+	{
+		string stripped = auraName.slice( 5 )
+		if ( stripped in file.auraTypes )
+			auraType = file.auraTypes[stripped]
+	}
+	else if ( auraName.find( "soul_" ) == 0 )
+	{
+		string stripped = auraName.slice( 5 )
+		if ( stripped in file.auraTypes )
+			auraType = file.auraTypes[stripped]
+	}
+
+	if ( auraType == COMBATLOG_AURA_BUFF )
+		return COMBATLOG_FLAG_AURA_BUFF
+	if ( auraType == COMBATLOG_AURA_DEBUFF )
+		return COMBATLOG_FLAG_AURA_DEBUFF
+	return 0
+}
+
+void function CombatLog_EmitAuraChange( entity target, TrackedUnit state, string auraName, float previous, float current, entity source = null, float duration = 0.0, int castId = 0, string ability = "", int overrideAuraType = -1, bool isModCustom = false, int inflictorUnit = 0 )
+{
+	int kind = COMBATLOG_AURA_REFRESH
+	if ( previous == 0.0 && current != 0.0 )
+		kind = COMBATLOG_AURA_APPLIED
+	else if ( previous != 0.0 && current == 0.0 )
+		kind = COMBATLOG_AURA_REMOVED
+	else if ( previous == current )
+		return
+
+	int flags = 0
+	if ( overrideAuraType == COMBATLOG_AURA_BUFF )
+		flags = COMBATLOG_FLAG_AURA_BUFF
+	else if ( overrideAuraType == COMBATLOG_AURA_DEBUFF )
+		flags = COMBATLOG_FLAG_AURA_DEBUFF
+	else if ( overrideAuraType < 0 )
+		flags = CombatLog_AuraFlagFor( auraName )
+
+	if ( isModCustom )
+		flags = flags | COMBATLOG_FLAG_MOD_CUSTOM
+
+	EventParams p
+	p.kind = kind
+	p.targetUnit = state.unitId
+	CombatLog_SetTargetSpatial( p, target )
+	p.inflictorUnit = inflictorUnit
+	p.castId = castId
+	p.ability = ability != "" ? ability : auraName
+	p.detail = auraName
+	p.flags = flags
+	p.amount = current
+	p.secondaryAmount = max( 0.0, duration )
+	if ( IsValid( source ) )
+	{
+		entity ownerPlayer = CombatLog_ResolveOwnerPlayer( source )
+		entity srcEnt = ( !source.IsPlayer() && IsValid( ownerPlayer ) ) ? ownerPlayer : source
+		p.sourceUnit = CombatLog_EnsureUnitId( srcEnt )
+		CombatLog_SetSourceSpatial( p, source )
+		if ( srcEnt == target )
+			p.flags = p.flags | COMBATLOG_FLAG_SELF_AFFECT
+	}
+	CombatLog_Record( p )
+}
+
+void function CombatLog_ReadStatusEffects( entity target, string prefix, table<string, float> out )
+{
+	array<float> values = StatusEffect_GetAll( target )
+	foreach ( int id, float value in values )
+	{
+		if ( value == 0.0 )
+			continue
+		string name = ( id in file.statusNames ) ? file.statusNames[id] : ( "status_" + string( id ) )
+		out[prefix + name] <- value
+	}
+}
+
+void function CombatLog_SampleUnitAuras( entity body, bool allowEnded = false, entity attrSource = null, int attrInflictor = 0, int attrCastId = 0, string attrAbility = "" )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( body ) )
+		return
+	TrackedUnit ornull st = CombatLog_EnsureUnitState( body )
+	if ( st == null )
+		return
+	TrackedUnit state = expect TrackedUnit( st )
+	if ( state.ended && !allowEnded )
+		return
+
+	table<string, float> current
+	CombatLog_ReadStatusEffects( body, "body_", current )
+
+	if ( body.IsTitan() )
+	{
+		entity soul = body.GetTitanSoul()
+		if ( IsValid( soul ) )
+		{
+			CombatLog_ReadStatusEffects( soul, "soul_", current )
+			if ( Time() < SoulTitanCore_GetExpireTime( soul ) )
+				current["titan_core"] <- 1.0
+			if ( soul.IsDoomed() )
+				current["doomed"] <- 1.0
+			if ( IsValid( GetRodeoPilot( body ) ) )
+				current["rodeoed"] <- 1.0
+		}
+		if ( body.e.blockActive )
+			current["sword_block"] <- 1.0
+		if ( IsTitanWithinBubbleShield( body ) || TitanHasBubbleShieldWeapon( body ) )
+			current["bubble_shield"] <- 1.0
+	}
+	else if ( body.IsPlayer() )
+	{
+		if ( IsCloaked( body ) )
+			current["cloak"] <- 1.0
+		if ( IsHealActive( body ) )
+			current["stim"] <- 1.0
+	}
+
+	if ( body.IsPhaseShifted() )
+		current["phase_shift"] <- 1.0
+
+	if ( body.IsPlayer() )
+	{
+		foreach ( string mod in body.GetPlayerSettingsMods() )
+			current["player_mod:" + mod] <- 1.0
+	}
+
+	entity activeWeapon = body.GetActiveWeapon()
+	if ( IsValid( activeWeapon ) )
+	{
+		foreach ( string mod in activeWeapon.GetMods() )
+			current["weapon_mod:" + mod] <- 1.0
+	}
+
+	// Emit removed auras (present previously, absent now).
+	foreach ( string name, float prevVal in state.auras )
+	{
+		if ( prevVal != 0.0 && !( name in current ) )
+			CombatLog_EmitAuraChange( body, state, name, prevVal, 0.0 )
+	}
+
+	// Emit applied / refreshed auras (attribute newly applied debuffs to attrSource when provided).
+	foreach ( string name, float curVal in current )
+	{
+		float prevVal = ( name in state.auras ) ? state.auras[name] : 0.0
+		if ( prevVal != curVal )
+		{
+			bool applySource = IsValid( attrSource ) && ( CombatLog_AuraFlagFor( name ) == COMBATLOG_FLAG_AURA_DEBUFF )
+			CombatLog_EmitAuraChange(
+				body, state, name, prevVal, curVal,
+				applySource ? attrSource : null,
+				0.0,
+				applySource ? attrCastId : 0,
+				applySource ? attrAbility : "",
+				-1,
+				false,
+				applySource ? attrInflictor : 0
+			)
+		}
+	}
+
+	state.auras = current
+}
+
+void function CombatLog_ClearUnitAuras( entity body, TrackedUnit state )
+{
+	foreach ( string name, float prevVal in state.auras )
+	{
+		if ( prevVal != 0.0 )
+			CombatLog_EmitAuraChange( body, state, name, prevVal, 0.0 )
+	}
+	state.auras = {}
+}
+
+void function CombatLog_OnPhaseShiftEnter( entity ent, float duration )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( ent ) )
+		return
+	try
+	{
+		TrackedUnit ornull st = CombatLog_EnsureUnitState( ent )
+		if ( st == null )
+			return
+		TrackedUnit state = expect TrackedUnit( st )
+		float prev = ( "phase_shift" in state.auras ) ? state.auras["phase_shift"] : 0.0
+		state.auras["phase_shift"] <- 1.0
+		CombatLog_EmitAuraChange( ent, state, "phase_shift", prev, 1.0, ent, duration, CombatLog_LookupRecentCast( ent, "", 0.25 ), "mp_ability_shifter", COMBATLOG_AURA_BUFF )
+	}
+	catch ( ex ) {}
+}
+
+void function CombatLog_OnPhaseShiftExit( entity ent )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( ent ) )
+		return
+	try
+	{
+		TrackedUnit ornull st = CombatLog_EnsureUnitState( ent )
+		if ( st == null )
+			return
+		TrackedUnit state = expect TrackedUnit( st )
+		if ( "phase_shift" in state.auras && state.auras["phase_shift"] != 0.0 )
+		{
+			float prev = state.auras["phase_shift"]
+			delete state.auras["phase_shift"]
+			CombatLog_EmitAuraChange( ent, state, "phase_shift", prev, 0.0, ent, 0.0, 0, "mp_ability_shifter", COMBATLOG_AURA_BUFF )
+		}
+	}
+	catch ( ex ) {}
+}
+
+void function CombatLog_OnPlayerGrappled( entity grappler, entity victim )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( grappler ) || !IsValid( victim ) )
+		return
+	try
+	{
+		int castId = CombatLog_RecordAbilityCastInternal( grappler, "mp_ability_grapple", "tactical", CombatLog_SafeOrigin( victim ), true )
+		TrackedUnit ornull st = CombatLog_EnsureUnitState( victim )
+		if ( st != null )
+		{
+			TrackedUnit state = expect TrackedUnit( st )
+			CombatLog_EmitAuraChange( victim, state, "grappled", 0.0, 1.0, grappler, 0.0, castId, "mp_ability_grapple", COMBATLOG_AURA_DEBUFF )
+		}
+	}
+	catch ( ex ) {}
+}
+
+void function CombatLog_OnTetherRemoved( entity victim )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( victim ) )
+		return
+	try
+	{
+		TrackedUnit ornull st = CombatLog_EnsureUnitState( victim )
+		if ( st != null )
+		{
+			TrackedUnit state = expect TrackedUnit( st )
+			CombatLog_EmitAuraChange( victim, state, "tethered", 1.0, 0.0, null, 0.0, 0, "mp_titanability_tether_trap", COMBATLOG_AURA_DEBUFF )
+		}
+	}
+	catch ( ex ) {}
+}
+
+void function CombatLog_PruneTables()
+{
+	array<entity> staleUnits
+	foreach ( entity k, TrackedUnit unused in file.units )
+		if ( !IsValid( k ) )
+			staleUnits.append( k )
+	foreach ( entity k in staleUnits )
+		delete file.units[k]
+
+	array<entity> stalePlayerTeams
+	foreach ( entity k, int unused in file.playerTeams )
+		if ( !IsValid( k ) )
+			stalePlayerTeams.append( k )
+	foreach ( entity k in stalePlayerTeams )
+		delete file.playerTeams[k]
+
+	array<entity> staleVolleys
+	foreach ( entity k, int unused in file.volleys )
+		if ( !IsValid( k ) )
+			staleVolleys.append( k )
+	foreach ( entity k in staleVolleys )
+		delete file.volleys[k]
+
+	array<entity> staleOverflows
+	foreach ( entity k, CombatOverflow unused in file.overflows )
+		if ( !IsValid( k ) )
+			staleOverflows.append( k )
+	foreach ( entity k in staleOverflows )
+		delete file.overflows[k]
+
+	array<entity> staleCasts
+	foreach ( entity k, RecentCast unused in file.recentCasts )
+		if ( !IsValid( k ) )
+			staleCasts.append( k )
+	foreach ( entity k in staleCasts )
+		delete file.recentCasts[k]
+
+	array<entity> staleProj
+	foreach ( entity k, bool unused in file.trackedProjectiles )
+		if ( !IsValid( k ) )
+			staleProj.append( k )
+	foreach ( entity k in staleProj )
+		delete file.trackedProjectiles[k]
+
+	array<entity> staleSummons
+	foreach ( entity k, bool unused in file.trackedSummons )
+		if ( !IsValid( k ) )
+			staleSummons.append( k )
+	foreach ( entity k in staleSummons )
+		delete file.trackedSummons[k]
+}
+
+void function CombatLog_ReleaseGravityStarPulls( entity proj )
+{
+	if ( !( proj in file.gravStarPulled ) )
+		return
+	int castId = 0
+	int inflictorUnit = 0
+	entity owner = IsValid( proj ) ? CombatLog_ResolveOwnerPlayer( proj ) : null
+	if ( IsValid( proj ) && proj.s != null )
+	{
+		table meta = expect table( proj.s )
+		if ( "combatLogCastId" in meta )
+			castId = expect int( meta.combatLogCastId )
+		if ( "combatLogUnitId" in meta )
+			inflictorUnit = expect int( meta.combatLogUnitId )
+	}
+	foreach ( entity victim, bool active in file.gravStarPulled[proj] )
+	{
+		if ( active && IsValid( victim ) )
+		{
+			TrackedUnit ornull st = CombatLog_EnsureUnitState( victim )
+			if ( st != null )
+				CombatLog_EmitAuraChange( victim, expect TrackedUnit( st ), "gravity_pull", 1.0, 0.0, owner, 0.0, castId, "mp_weapon_grenade_gravity", COMBATLOG_AURA_DEBUFF, false, inflictorUnit )
+		}
+	}
+}
+
+void function CombatLog_SampleGravityStars()
+{
+	const float GRAVSTAR_PULL_RADIUS = 280.0
+	array<entity> expiredStars
+	foreach ( entity proj, table<entity, bool> unused in file.gravStarPulled )
+	{
+		if ( !IsValid( proj ) )
+			expiredStars.append( proj )
+	}
+	foreach ( entity proj in expiredStars )
+	{
+		CombatLog_ReleaseGravityStarPulls( proj )
+		delete file.gravStarPulled[proj]
+	}
+
+	foreach ( entity proj, bool unused in file.trackedProjectiles )
+	{
+		if ( !IsValid( proj ) || !proj.IsProjectile() )
+			continue
+		if ( proj.ProjectileGetWeaponClassName() != "mp_weapon_grenade_gravity" )
+			continue
+		// Gravity star vortex activates once the projectile lands/sticks (near-zero velocity).
+		if ( Length( proj.GetVelocity() ) > 60.0 )
+			continue
+
+		entity owner = CombatLog_ResolveOwnerPlayer( proj )
+		int projTeam = proj.GetTeam()
+		vector starPos = proj.GetOrigin()
+		int castId = 0
+		int inflictorUnit = 0
+		if ( proj.s != null )
+		{
+			table meta = expect table( proj.s )
+			if ( "combatLogCastId" in meta )
+				castId = expect int( meta.combatLogCastId )
+			if ( "combatLogUnitId" in meta )
+				inflictorUnit = expect int( meta.combatLogUnitId )
+		}
+
+		if ( !( proj in file.gravStarPulled ) )
+			file.gravStarPulled[proj] <- {}
+		table<entity, bool> pulled = file.gravStarPulled[proj]
+
+		table<entity, bool> nowInside
+		foreach ( entity player in GetPlayerArray() )
+		{
+			if ( !IsValid( player ) || !IsAlive( player ) || player.IsTitan() || player.IsPhaseShifted() )
+				continue
+			if ( player.GetTeam() == projTeam && player != owner )
+				continue
+			if ( player == owner )
+				continue
+			if ( Distance( starPos, player.GetOrigin() ) <= GRAVSTAR_PULL_RADIUS )
+			{
+				nowInside[player] <- true
+				if ( !( player in pulled ) )
+				{
+					pulled[player] <- true
+					TrackedUnit ornull st = CombatLog_EnsureUnitState( player )
+					if ( st != null )
+						CombatLog_EmitAuraChange( player, expect TrackedUnit( st ), "gravity_pull", 0.0, 1.0, owner, 0.0, castId, "mp_weapon_grenade_gravity", COMBATLOG_AURA_DEBUFF, false, inflictorUnit )
+				}
+			}
+		}
+
+		array<entity> leftPull
+		foreach ( entity victim, bool active in pulled )
+		{
+			if ( !IsValid( victim ) || !IsAlive( victim ) || !( victim in nowInside ) )
+				leftPull.append( victim )
+		}
+		foreach ( entity victim in leftPull )
+		{
+			delete pulled[victim]
+			if ( IsValid( victim ) )
+			{
+				TrackedUnit ornull st = CombatLog_EnsureUnitState( victim )
+				if ( st != null )
+					CombatLog_EmitAuraChange( victim, expect TrackedUnit( st ), "gravity_pull", 1.0, 0.0, owner, 0.0, castId, "mp_weapon_grenade_gravity", COMBATLOG_AURA_DEBUFF, false, inflictorUnit )
+			}
+		}
+	}
+}
+
+void function CombatLog_Monitor()
+{
+	int tick = 0
+	while ( true )
+	{
+		if ( CombatLog_IsEnabled() )
+		{
+			try
+			{
+				tick++
+				if ( tick % 50 == 0 )
+					CombatLog_PruneTables()
+
+				foreach ( entity player in GetPlayerArray() )
+				{
+					if ( IsValid( player ) )
+					{
+						CombatLog_SyncPlayerTeam( player )
+						if ( IsAlive( player ) )
+							CombatLog_SampleUnitAuras( player )
+					}
+				}
+
+				CombatLog_SampleGravityStars()
+
+				// Also sample autonomous player Titans every 200ms (every 2nd tick) so Titan debuffs/buffs stay tracked.
+				if ( tick % 2 == 0 )
+				{
+					foreach ( entity titan in GetTitanArray() )
+					{
+						if ( IsValid( titan ) && !titan.IsPlayer() && IsAlive( titan ) )
+							CombatLog_SampleUnitAuras( titan )
+					}
+				}
+			}
+			catch ( ex )
+			{
+				if ( NSCombatLogUploadArmed() )
+					NSCombatLogMarkIncomplete()
+			}
+		}
+		wait 0.1
+	}
+}
+
+// ============================================================================
+// Public Mod API Implementations
+// ============================================================================
+void function CombatLog_AddEventCallback( void functionref( table ) callback, int kindMask = COMBATLOG_MASK_ALL )
+{
+	foreach ( ModCallbackEntry existing in file.callbacks )
+	{
+		if ( existing.func == callback )
+		{
+			existing.kindMask = kindMask
+			return
+		}
+	}
+	ModCallbackEntry entry
+	entry.func = callback
+	entry.kindMask = kindMask
+	file.callbacks.append( entry )
+}
+
+void function CombatLog_RemoveEventCallback( void functionref( table ) callback )
+{
+	for ( int i = file.callbacks.len() - 1; i >= 0; i-- )
+	{
+		if ( file.callbacks[i].func == callback )
+			file.callbacks.remove( i )
+	}
+}
+
+int function CombatLog_GetEventCount()
+{
+	return NSCombatLogGetEventCount()
+}
+
+int function CombatLog_GetFirstSeq()
+{
+	return NSCombatLogGetFirstSeq()
+}
+
+table ornull function CombatLog_GetEvent( int seq )
+{
+	return NSCombatLogGetEvent( seq )
+}
+
+table ornull function CombatLog_GetUnit( int unitId )
+{
+	return NSCombatLogGetUnit( unitId )
+}
+
+int function CombatLog_GetEntityUnitId( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return 0
+	entity key = CombatLog_UnitKey( ent )
+	if ( IsValid( key ) && ( key in file.units ) )
+		return file.units[key].unitId
+	return CombatLog_EnsureUnitId( ent )
+}
+
+int function CombatLog_GetEntityOwnerUnitId( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return 0
+	entity owner = CombatLog_ResolveOwnerPlayer( ent )
+	if ( !IsValid( owner ) )
+		return 0
+	return CombatLog_GetEntityUnitId( owner )
+}
+
+// Flexible mod query API. Supported filter keys:
+//   startSeq (int), limit (int), reverse (bool), kindMask (int), kinds (array<int>),
+//   source (entity), sourceUnit (int), target (entity), targetUnit (int), includeOwned (bool),
+//   castId (int), ability (string), detail (string), sinceMs (int), untilMs (int), sinceSeconds (float)
+array<table> function CombatLog_Query( table filter = {} )
+{
+	int startSeq = ( "startSeq" in filter ) ? expect int( filter.startSeq ) : 0
+	int limit = ( "limit" in filter ) ? expect int( filter.limit ) : 256
+	bool reverse = ( "reverse" in filter ) ? expect bool( filter.reverse ) : false
+	int kindMask = ( "kindMask" in filter ) ? expect int( filter.kindMask ) : 0
+	if ( "kinds" in filter )
+	{
+		array kinds = expect array( filter.kinds )
+		foreach ( kind in kinds )
+		{
+			int k = expect int( kind )
+			kindMask = kindMask | ( 1 << k )
+		}
+	}
+
+	int sourceUnit = ( "sourceUnit" in filter ) ? expect int( filter.sourceUnit ) : 0
+	if ( sourceUnit == 0 && ( "source" in filter ) )
+	{
+		entity srcEnt = expect entity( filter.source )
+		sourceUnit = CombatLog_GetEntityUnitId( srcEnt )
+		if ( sourceUnit == 0 )
+			return []
+	}
+
+	int targetUnit = ( "targetUnit" in filter ) ? expect int( filter.targetUnit ) : 0
+	if ( targetUnit == 0 && ( "target" in filter ) )
+	{
+		entity dstEnt = expect entity( filter.target )
+		targetUnit = CombatLog_GetEntityUnitId( dstEnt )
+		if ( targetUnit == 0 )
+			return []
+	}
+
+	int castId = ( "castId" in filter ) ? expect int( filter.castId ) : 0
+	string ability = ( "ability" in filter ) ? expect string( filter.ability ) : ""
+	string detail = ( "detail" in filter ) ? expect string( filter.detail ) : ""
+	int sinceMs = ( "sinceMs" in filter ) ? expect int( filter.sinceMs ) : 0
+	if ( "sinceSeconds" in filter )
+	{
+		float winSec = expect float( filter.sinceSeconds )
+		sinceMs = maxint( 0, int( ( Time() - winSec ) * 1000.0 ) )
+	}
+	int untilMs = ( "untilMs" in filter ) ? expect int( filter.untilMs ) : 0
+	bool includeOwned = ( "includeOwned" in filter ) ? expect bool( filter.includeOwned ) : false
+
+	return NSCombatLogQueryEvents(
+		startSeq, limit, reverse, kindMask, sourceUnit, targetUnit, castId,
+		ability, detail, sinceMs, untilMs, includeOwned
+	)
+}
+
+array<table> function CombatLog_GetCastEvents( int castId, int limit = 256 )
+{
+	if ( castId <= 0 )
+		return []
+	return NSCombatLogQueryEvents( 0, limit, false, 0, 0, 0, castId, "", "", 0, 0, false )
+}
+
+array<table> function CombatLog_GetEntityHistory( entity ent, float windowSeconds = 10.0, int kindMask = COMBATLOG_MASK_ALL, int limit = 256 )
+{
+	if ( !IsValid( ent ) )
+		return []
+	int unitId = CombatLog_GetEntityUnitId( ent )
+	if ( unitId <= 0 )
+		return []
+	int sinceMs = maxint( 0, int( ( Time() - windowSeconds ) * 1000.0 ) )
+	return NSCombatLogQueryEvents( 0, limit, true, kindMask, 0, unitId, 0, "", "", sinceMs, 0, true )
+}
+
+void function CombatLog_RegisterAura( string auraName, int auraType )
+{
+	if ( auraName == "" )
+		return
+	file.auraTypes[auraName] <- auraType
+}
+
+int function CombatLog_EmitAbilityCast( entity caster, string abilityName, string slot = "custom", entity linkedEntity = null, vector castPos = < 0, 0, 0 > )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( caster ) )
+		return 0
+	int castId = CombatLog_RecordAbilityCastInternal( caster, abilityName, slot, castPos, castPos != ZERO_VEC, -1, true )
+	if ( IsValid( linkedEntity ) && castId > 0 )
+		CombatLog_LinkEntityToCast( linkedEntity, castId, caster, abilityName )
+	return castId
+}
+
+void function CombatLog_LinkEntityToCast( entity spawnedEnt, int castId, entity owner = null, string abilityName = "" )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( spawnedEnt ) )
+		return
+	entity resolvedOwner = IsValid( owner ) ? owner : CombatLog_ResolveOwnerPlayer( spawnedEnt )
+	CombatLog_TagAndSummonEntity( spawnedEnt, resolvedOwner, castId, abilityName, spawnedEnt.IsProjectile() )
+}
+
+void function CombatLog_EmitAuraApplied( entity target, string auraName, int auraType = COMBATLOG_AURA_NEUTRAL, entity source = null, float severity = 1.0, float duration = 0.0, int castId = 0, string ability = "" )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( target ) || auraName == "" )
+		return
+	TrackedUnit ornull st = CombatLog_EnsureUnitState( target )
+	if ( st == null )
+		return
+	TrackedUnit state = expect TrackedUnit( st )
+	state.auras[auraName] <- severity
+	CombatLog_EmitAuraChange( target, state, auraName, 0.0, severity, source, duration, castId, ability, auraType, true )
+}
+
+void function CombatLog_EmitAuraRefreshed( entity target, string auraName, int auraType = COMBATLOG_AURA_NEUTRAL, entity source = null, float severity = 1.0, float duration = 0.0, int castId = 0, string ability = "" )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( target ) || auraName == "" )
+		return
+	TrackedUnit ornull st = CombatLog_EnsureUnitState( target )
+	if ( st == null )
+		return
+	TrackedUnit state = expect TrackedUnit( st )
+	float prev = ( auraName in state.auras ) ? state.auras[auraName] : severity
+	state.auras[auraName] <- severity
+	// Force refresh emission even when severity is unchanged (e.g. duration reset).
+	EventParams p
+	p.kind = COMBATLOG_AURA_REFRESH
+	p.targetUnit = state.unitId
+	CombatLog_SetTargetSpatial( p, target )
+	p.castId = castId
+	p.ability = ability != "" ? ability : auraName
+	p.detail = auraName
+	p.amount = severity
+	p.secondaryAmount = max( 0.0, duration )
+	p.flags = COMBATLOG_FLAG_MOD_CUSTOM
+	if ( auraType == COMBATLOG_AURA_BUFF )
+		p.flags = p.flags | COMBATLOG_FLAG_AURA_BUFF
+	else if ( auraType == COMBATLOG_AURA_DEBUFF )
+		p.flags = p.flags | COMBATLOG_FLAG_AURA_DEBUFF
+	if ( IsValid( source ) )
+	{
+		p.sourceUnit = CombatLog_EnsureUnitId( source )
+		CombatLog_SetSourceSpatial( p, source )
+		if ( source == target )
+			p.flags = p.flags | COMBATLOG_FLAG_SELF_AFFECT
+	}
+	CombatLog_Record( p )
+}
+
+void function CombatLog_EmitAuraRemoved( entity target, string auraName, int auraType = COMBATLOG_AURA_NEUTRAL, entity source = null, int castId = 0, string ability = "" )
+{
+	if ( !CombatLog_IsEnabled() || !IsValid( target ) || auraName == "" )
+		return
+	TrackedUnit ornull st = CombatLog_EnsureUnitState( target )
+	if ( st == null )
+		return
+	TrackedUnit state = expect TrackedUnit( st )
+	float prev = ( auraName in state.auras ) ? state.auras[auraName] : 1.0
+	if ( auraName in state.auras )
+		delete state.auras[auraName]
+	CombatLog_EmitAuraChange( target, state, auraName, prev, 0.0, source, 0.0, castId, ability, auraType, true )
+}
+
+int function CombatLog_EmitTeamSwitch( entity target, int oldTeam, int newTeam, string reason = "custom" )
+{
+	if ( !IsValid( target ) || oldTeam < 0 || newTeam < 0 || oldTeam == newTeam )
+		return -1
+	int seq = CombatLog_RecordTeamSwitchInternal( target, oldTeam, newTeam, reason, true )
+	if ( seq >= 0 && target.IsPlayer() && newTeam > 0 )
+		file.playerTeams[target] <- newTeam
+	return seq
+}
+
+int function CombatLog_EmitCustom( string eventName, entity source = null, entity target = null, string ability = "", float amount = 0.0, float secondaryAmount = 0.0, int castId = 0, vector eventPos = < 0, 0, 0 > )
+{
+	if ( !CombatLog_IsEnabled() || eventName == "" )
+		return -1
+
+	EventParams p
+	p.kind = COMBATLOG_CUSTOM
+	p.detail = eventName
+	p.ability = ability != "" ? ability : eventName
+	p.amount = amount
+	p.secondaryAmount = secondaryAmount
+	p.castId = castId
+	p.flags = COMBATLOG_FLAG_MOD_CUSTOM
+	if ( IsValid( source ) )
+	{
+		p.sourceUnit = CombatLog_EnsureUnitId( source )
+		CombatLog_SetSourceSpatial( p, source )
+	}
+	if ( IsValid( target ) )
+	{
+		p.targetUnit = CombatLog_EnsureUnitId( target )
+		CombatLog_SetTargetSpatial( p, target )
+	}
+	if ( eventPos != ZERO_VEC )
+	{
+		p.eventPos = eventPos
+		p.hasEventPos = true
+	}
+	return CombatLog_Record( p )
+}

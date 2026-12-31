@@ -1,0 +1,828 @@
+resource/ui/menus/nscn_settings.menu
+{
+	menu
+	{
+		ControlName Frame
+		xpos 0
+		ypos 0
+		zpos 3
+		wide f0
+		tall f0
+		visible 1
+		enabled 1
+		PaintBackgroundType 0
+		infocus_bgcolor_override "0 0 0 0"
+		outoffocus_bgcolor_override "0 0 0 0"
+
+		Vignette
+		{
+			ControlName ImagePanel
+			InheritProperties MenuVignette
+		}
+		MenuTitle
+		{
+			ControlName Label
+			InheritProperties MenuTitle
+			labelText "#NSCN_TITLE"
+		}
+		ImgTopBar
+		{
+			ControlName ImagePanel
+			InheritProperties MenuTopBar
+		}
+		MatchmakingStatus
+		{
+			ControlName CNestedPanel
+			xpos 0
+			ypos 0
+			wide f0
+			tall f0
+			visible 1
+			controlSettingsFile "resource/ui/menus/panels/matchmaking_status.res"
+		}
+
+		// =====================================================================
+		// TOP-RIGHT QUARTER: Contextual Help Panel (mirrors vanilla video.menu)
+		// =====================================================================
+		HelpTitle
+		{
+			ControlName Label
+			xpos 990
+			ypos 152
+			wide 810
+			tall 40
+			font DefaultBold_27_DropShadow
+			fgcolor_override "254 184 0 255"
+			textAlignment west
+		}
+		HelpText
+		{
+			ControlName Label
+			InheritProperties OptionMenuTooltip
+			xpos 990
+			ypos 198
+			wide 810
+			tall 286
+			wrap 1
+			textAlignment north-west
+		}
+
+		// =====================================================================
+		// TOP-LEFT COLUMN: Frame Rate & Motion + AMD FSR 1.0 Upscaling
+		// =====================================================================
+		HeaderVIDEO
+		{
+			ControlName Label
+			xpos 132
+			ypos 144
+			wide 740
+			tall 26
+			font Default_21
+			textAlignment west
+			fgcolor_override "254 184 0 255"
+			labelText "#NSCN_GROUP_VIDEO"
+		}
+		ns_fps_follow_refresh
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 172
+			tall 36
+			tabPosition 1
+			navUp ns_netgraph_scale
+			navDown ns_fps_manual
+			navRight ns_notices
+			ConVar "ns_fps_follow_refresh"
+			list
+			{
+				"#SETTING_OFF"	"0"
+				"#SETTING_ON"	"1"
+			}
+		}
+		ns_fps_manual
+		{
+			ControlName SliderControl
+			InheritProperties SliderControl
+			classname NSCNSlider
+			xpos 120
+			ypos 208
+			tall 36
+			navUp ns_fps_follow_refresh
+			navDown ns_frame_pacer
+			navRight ns_notices
+			minValue 0
+			maxValue 1000
+			stepSize 5
+			inverseFill 0
+			BtnDropButton
+			{
+				ControlName RuiButton
+				InheritProperties WideButton
+				tall 36
+				clip 0
+				autoResize 1
+				pinCorner 0
+				visible 1
+				enabled 1
+				style SliderButton
+				command ""
+			}
+		}
+		TextEntry_ns_fps_manual
+		{
+			ControlName TextEntry
+			xpos 8
+			zpos 100
+			wide 56
+			tall 30
+			visible 1
+			enabled 1
+			textHidden 0
+			editable 1
+			maxchars 4
+			NumericInputOnly 1
+			textAlignment "east"
+			font Default_21
+			allowRightClickMenu 0
+			allowSpecialCharacters 0
+			unicode 0
+			pin_to_sibling ns_fps_manual
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+		Unit_ns_fps_manual
+		{
+			ControlName Label
+			xpos 6
+			wide 66
+			tall 30
+			font Default_18
+			textAlignment west
+			fgcolor_override "180 180 180 255"
+			labelText "FPS"
+			pin_to_sibling TextEntry_ns_fps_manual
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+		ns_frame_pacer
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 244
+			tall 36
+			navUp ns_fps_manual
+			navDown particles_cull_dlights
+			navRight ns_notices
+			ConVar "ns_frame_pacer"
+			list
+			{
+				"#SETTING_OFF"	"0"
+				"#SETTING_ON"	"1"
+			}
+		}
+		particles_cull_dlights
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 280
+			tall 36
+			navUp ns_frame_pacer
+			navDown ns_fsr_mode
+			navRight ns_notices
+			ConVar "particles_cull_dlights"
+			list
+			{
+				"#SETTING_OFF"	"0"
+				"#SETTING_ON"	"1"
+			}
+		}
+
+		// AMD FSR 1.0 Upscaling & Sharpening
+		HeaderFSR
+		{
+			ControlName Label
+			xpos 132
+			ypos 328
+			wide 740
+			tall 26
+			font Default_21
+			textAlignment west
+			fgcolor_override "254 184 0 255"
+			labelText "#NSCN_GROUP_FSR"
+		}
+		ns_fsr_mode
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 356
+			tall 36
+			navUp particles_cull_dlights
+			navDown ns_fsr_scale
+			navRight ns_notices
+			ConVar "ns_fsr_mode"
+			list
+			{
+				"#SETTING_OFF"				"0"
+				"#NSCN_FSR_ULTRA_QUALITY"	"1"
+				"#NSCN_FSR_QUALITY"			"2"
+				"#NSCN_FSR_BALANCED"		"3"
+				"#NSCN_FSR_PERFORMANCE"		"4"
+				"#NSCN_FSR_CUSTOM"			"5"
+				"#NSCN_FSR_ADAPTIVE"		"6"
+				"#NSCN_FSR_NATIVE_SHARP"	"7"
+			}
+		}
+		ns_fsr_scale
+		{
+			ControlName SliderControl
+			InheritProperties SliderControl
+			classname NSCNSlider
+			xpos 120
+			ypos 392
+			tall 36
+			navUp ns_fsr_mode
+			navDown ns_fsr_sharpness
+			navRight ns_notices
+			minValue 50
+			maxValue 100
+			stepSize 1
+			inverseFill 0
+			BtnDropButton
+			{
+				ControlName RuiButton
+				InheritProperties WideButton
+				tall 36
+				clip 0
+				autoResize 1
+				pinCorner 0
+				visible 1
+				enabled 1
+				style SliderButton
+				command ""
+			}
+		}
+		TextEntry_ns_fsr_scale
+		{
+			ControlName TextEntry
+			xpos 8
+			zpos 100
+			wide 56
+			tall 30
+			visible 1
+			enabled 1
+			textHidden 0
+			editable 1
+			maxchars 3
+			NumericInputOnly 1
+			textAlignment "east"
+			font Default_21
+			allowRightClickMenu 0
+			allowSpecialCharacters 0
+			unicode 0
+			pin_to_sibling ns_fsr_scale
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+		Unit_ns_fsr_scale
+		{
+			ControlName Label
+			xpos 6
+			wide 28
+			tall 30
+			font Default_18
+			textAlignment west
+			fgcolor_override "180 180 180 255"
+			labelText "%"
+			pin_to_sibling TextEntry_ns_fsr_scale
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+		ns_fsr_sharpness
+		{
+			ControlName SliderControl
+			InheritProperties SliderControl
+			classname NSCNSlider
+			xpos 120
+			ypos 428
+			tall 36
+			navUp ns_fsr_scale
+			navDown ns_language_ui
+			navRight ns_notices
+			minValue 0
+			maxValue 100
+			stepSize 5
+			inverseFill 0
+			BtnDropButton
+			{
+				ControlName RuiButton
+				InheritProperties WideButton
+				tall 36
+				clip 0
+				autoResize 1
+				pinCorner 0
+				visible 1
+				enabled 1
+				style SliderButton
+				command ""
+			}
+		}
+		TextEntry_ns_fsr_sharpness
+		{
+			ControlName TextEntry
+			xpos 8
+			zpos 100
+			wide 56
+			tall 30
+			visible 1
+			enabled 1
+			textHidden 0
+			editable 1
+			maxchars 3
+			NumericInputOnly 1
+			textAlignment "east"
+			font Default_21
+			allowRightClickMenu 0
+			allowSpecialCharacters 0
+			unicode 0
+			pin_to_sibling ns_fsr_sharpness
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+		Unit_ns_fsr_sharpness
+		{
+			ControlName Label
+			xpos 6
+			wide 28
+			tall 30
+			font Default_18
+			textAlignment west
+			fgcolor_override "180 180 180 255"
+			labelText "%"
+			pin_to_sibling TextEntry_ns_fsr_sharpness
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+
+		// Mid-page subtle divider bar (vanilla video.menu style)
+		ImgSectionDivider
+		{
+			ControlName ImagePanel
+			InheritProperties SubheaderBackgroundWide
+			xpos 96
+			ypos 520
+			wide %90
+			tall 4
+		}
+
+		// =====================================================================
+		// BOTTOM-LEFT COLUMN: Interface Text & Language + Performance Overlay
+		// =====================================================================
+		HeaderTEXT
+		{
+			ControlName Label
+			xpos 132
+			ypos 536
+			wide 740
+			tall 26
+			font Default_21
+			textAlignment west
+			fgcolor_override "254 184 0 255"
+			labelText "#NSCN_GROUP_TEXT"
+		}
+		ns_language_ui
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 564
+			tall 36
+			navUp ns_fsr_sharpness
+			navDown ns_ultralight_max_fps
+			navRight ns_notices
+			ConVar "ns_language_ui"
+			list
+			{
+				"#NSCN_LANG_AUTO"		"0"
+				"#NSCN_LANG_SCHINESE"	"1"
+				"#NSCN_LANG_TCHINESE"	"2"
+				"#NSCN_LANG_ENGLISH"	"3"
+				"#NSCN_LANG_JAPANESE"	"4"
+				"#NSCN_LANG_FRENCH"		"5"
+				"#NSCN_LANG_GERMAN"		"6"
+				"#NSCN_LANG_ITALIAN"	"7"
+				"#NSCN_LANG_SPANISH"	"8"
+				"#NSCN_LANG_MSPANISH"	"9"
+				"#NSCN_LANG_PORTUGUESE"	"10"
+				"#NSCN_LANG_RUSSIAN"	"11"
+				"#NSCN_LANG_POLISH"		"12"
+			}
+		}
+		ns_ultralight_max_fps
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 600
+			tall 36
+			navUp ns_language_ui
+			navDown ns_ultralight_gpu
+			navRight ns_notices_pos
+			ConVar "ns_ultralight_max_fps"
+			list
+			{
+				"#NSCN_UNLIMITED"		"0"
+				"#NSCN_UL_FPS_30"		"30"
+				"#NSCN_UL_FPS_60"		"60"
+				"#NSCN_UL_FPS_90"		"90"
+				"#NSCN_UL_FPS_120"		"120"
+				"#NSCN_UL_FPS_144"		"144"
+			}
+		}
+		ns_ultralight_gpu
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 636
+			tall 36
+			navUp ns_ultralight_max_fps
+			navDown ns_netgraph
+			navRight ns_lobbychat_enabled
+			ConVar "ns_ultralight_gpu"
+			list
+			{
+				"#NSCN_UL_RENDER_CPU"	"0"
+				"#NSCN_UL_RENDER_GPU"	"1"
+			}
+		}
+
+		// Performance overlay (bottom-left below Interface & Ultralight)
+		HeaderOVERLAY
+		{
+			ControlName Label
+			xpos 132
+			ypos 684
+			wide 740
+			tall 26
+			font Default_21
+			textAlignment west
+			fgcolor_override "254 184 0 255"
+			labelText "#NSCN_GROUP_OVERLAY"
+		}
+		ns_netgraph
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 712
+			tall 36
+			navUp ns_ultralight_gpu
+			navDown ns_netgraph_style
+			navRight ns_ime_overlay
+			ConVar "ns_netgraph"
+			list
+			{
+				"#SETTING_OFF"	"0"
+				"#SETTING_ON"	"1"
+			}
+		}
+		ns_netgraph_style
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 748
+			tall 36
+			navUp ns_netgraph
+			navDown ns_netgraph_pos
+			navRight ns_ime_pos
+			ConVar "ns_netgraph_style"
+			list
+			{
+				"#NSCN_STYLE_0"	"0"
+				"#NSCN_STYLE_1"	"1"
+				"#NSCN_STYLE_2"	"2"
+				"#NSCN_STYLE_3"	"3"
+				"#NSCN_STYLE_4"	"4"
+				"#NSCN_STYLE_5"	"5"
+				"#NSCN_STYLE_6"	"6"
+			}
+		}
+		ns_netgraph_pos
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 120
+			ypos 784
+			tall 36
+			navUp ns_netgraph_style
+			navDown ns_netgraph_scale
+			navRight ns_ime_scale
+			ConVar "ns_netgraph_pos"
+			list
+			{
+				"#NSCN_TL"	"0"
+				"#NSCN_TR"	"1"
+				"#NSCN_BL"	"2"
+				"#NSCN_BR"	"3"
+			}
+		}
+		ns_netgraph_scale
+		{
+			ControlName SliderControl
+			InheritProperties SliderControl
+			classname NSCNSlider
+			xpos 120
+			ypos 820
+			tall 36
+			navUp ns_netgraph_pos
+			navDown ns_fps_follow_refresh
+			navRight ns_ime_scale
+			minValue 50
+			maxValue 200
+			stepSize 5
+			inverseFill 0
+			BtnDropButton
+			{
+				ControlName RuiButton
+				InheritProperties WideButton
+				tall 36
+				clip 0
+				autoResize 1
+				pinCorner 0
+				visible 1
+				enabled 1
+				style SliderButton
+				command ""
+			}
+		}
+		TextEntry_ns_netgraph_scale
+		{
+			ControlName TextEntry
+			xpos 8
+			zpos 100
+			wide 52
+			tall 30
+			visible 1
+			enabled 1
+			textHidden 0
+			editable 1
+			maxchars 3
+			NumericInputOnly 1
+			textAlignment "east"
+			font Default_21
+			allowRightClickMenu 0
+			allowSpecialCharacters 0
+			unicode 0
+			pin_to_sibling ns_netgraph_scale
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+		Unit_ns_netgraph_scale
+		{
+			ControlName Label
+			xpos 4
+			wide 26
+			tall 30
+			font Default_18
+			textAlignment west
+			fgcolor_override "180 180 180 255"
+			labelText "%"
+			pin_to_sibling TextEntry_ns_netgraph_scale
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+
+		// =====================================================================
+		// BOTTOM-RIGHT COLUMN: Chat, Notices & IME (below Top-Right Help Quarter)
+		// =====================================================================
+		HeaderSOCIAL
+		{
+			ControlName Label
+			xpos 1002
+			ypos 536
+			wide 740
+			tall 26
+			font Default_21
+			textAlignment west
+			fgcolor_override "254 184 0 255"
+			labelText "#NSCN_GROUP_SOCIAL"
+		}
+		ns_notices
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 990
+			ypos 564
+			tall 36
+			navUp ns_ime_scale
+			navDown ns_notices_pos
+			navLeft ns_language_ui
+			ConVar "ns_notices"
+			list
+			{
+				"#SETTING_OFF"	"0"
+				"#SETTING_ON"	"1"
+			}
+		}
+		ns_notices_pos
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 990
+			ypos 600
+			tall 36
+			navUp ns_notices
+			navDown ns_lobbychat_enabled
+			navLeft ns_ultralight_max_fps
+			ConVar "ns_notices_pos"
+			list
+			{
+				"#NSCN_TL"	"0"
+				"#NSCN_TR"	"1"
+				"#NSCN_BL"	"2"
+				"#NSCN_BR"	"3"
+				"#NSCN_TC"	"4"
+			}
+		}
+		ns_lobbychat_enabled
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 990
+			ypos 636
+			tall 36
+			navUp ns_notices_pos
+			navDown ns_ime_auto_disable
+			navLeft ns_ultralight_gpu
+			ConVar "ns_lobbychat_enabled"
+			list
+			{
+				"#SETTING_OFF"	"0"
+				"#SETTING_ON"	"1"
+			}
+		}
+		ns_ime_auto_disable
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 990
+			ypos 672
+			tall 36
+			navUp ns_lobbychat_enabled
+			navDown ns_ime_overlay
+			navLeft ns_ultralight_gpu
+			ConVar "ns_ime_auto_disable"
+			list
+			{
+				"#SETTING_OFF"	"0"
+				"#SETTING_ON"	"1"
+			}
+		}
+		ns_ime_overlay
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 990
+			ypos 708
+			tall 36
+			navUp ns_ime_auto_disable
+			navDown ns_ime_pos
+			navLeft ns_netgraph
+			ConVar "ns_ime_overlay"
+			list
+			{
+				"#SETTING_OFF"	"0"
+				"#SETTING_ON"	"1"
+			}
+		}
+		ns_ime_pos
+		{
+			ControlName RuiButton
+			InheritProperties SwitchButton
+			style DialogListButton
+			classname NSCNOption
+			xpos 990
+			ypos 744
+			tall 36
+			navUp ns_ime_overlay
+			navDown ns_ime_scale
+			navLeft ns_netgraph_style
+			ConVar "ns_ime_pos"
+			list
+			{
+				"#NSCN_CARET"	"0"
+				"#NSCN_TL"	"1"
+				"#NSCN_TR"	"2"
+				"#NSCN_BL"	"3"
+				"#NSCN_BR"	"4"
+				"#NSCN_TC"	"5"
+			}
+		}
+		ns_ime_scale
+		{
+			ControlName SliderControl
+			InheritProperties SliderControl
+			classname NSCNSlider
+			xpos 990
+			ypos 780
+			tall 36
+			navUp ns_ime_pos
+			navDown ns_notices
+			navLeft ns_netgraph_pos
+			minValue 50
+			maxValue 200
+			stepSize 5
+			inverseFill 0
+			BtnDropButton
+			{
+				ControlName RuiButton
+				InheritProperties WideButton
+				tall 36
+				clip 0
+				autoResize 1
+				pinCorner 0
+				visible 1
+				enabled 1
+				style SliderButton
+				command ""
+			}
+		}
+		TextEntry_ns_ime_scale
+		{
+			ControlName TextEntry
+			xpos 8
+			zpos 100
+			wide 56
+			tall 30
+			visible 1
+			enabled 1
+			textHidden 0
+			editable 1
+			maxchars 3
+			NumericInputOnly 1
+			textAlignment "east"
+			font Default_21
+			allowRightClickMenu 0
+			allowSpecialCharacters 0
+			unicode 0
+			pin_to_sibling ns_ime_scale
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+		Unit_ns_ime_scale
+		{
+			ControlName Label
+			xpos 6
+			wide 28
+			tall 30
+			font Default_18
+			textAlignment west
+			fgcolor_override "180 180 180 255"
+			labelText "%"
+			pin_to_sibling TextEntry_ns_ime_scale
+			pin_corner_to_sibling LEFT
+			pin_to_sibling_corner RIGHT
+		}
+
+		FooterButtons
+		{
+			ControlName CNestedPanel
+			InheritProperties FooterButtons
+		}
+	}
+}

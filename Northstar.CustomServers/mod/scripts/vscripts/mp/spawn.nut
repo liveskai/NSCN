@@ -15,6 +15,7 @@ global function FindSpawnPoint
 
 global function RateSpawnpoints_Generic
 global function RateSpawnpoints_Frontline
+global function RateSpawnpoints_TeamBased
 
 global function SetSpawnZoneRatingFunc
 global function SetShouldCreateMinimapSpawnZones
@@ -22,6 +23,13 @@ global function CreateTeamSpawnZoneEntity
 global function RateSpawnpoints_SpawnZones
 global function DecideSpawnZone_Generic
 global function DecideSpawnZone_CTF
+
+const bool ENABLE_TITAN_SVM_PREDICT = true
+const bool ENABLE_BETTER_TITAN_SPAWNPOINT_CHOICE = true
+const float TITAN_PROJECTILE_RANGE = 1800.0
+const float TITAN_COMBAT_RANGE = 1800.0
+const float TITAN_SAFE_SPAWN_DISTANCE = 1200.0
+const float TITAN_MAP_CONTROL_WEIGHT = 25.0
 
 struct NoSpawnArea
 {
@@ -144,8 +152,16 @@ entity function FindSpawnPoint( entity player, bool isTitan, bool useStartSpawnp
 	//foreach ( entity spawnpoint in spawnpoints )
 	//	spawnpoint.CalculateRating( isTitan ? TD_TITAN : TD_PILOT, team, 0.0, 0.0 )
 	
-	void functionref( int, array<entity>, int, entity ) ratingFunc = isTitan ? GameMode_GetTitanSpawnpointsRatingFunc( GAMETYPE ) : GameMode_GetPilotSpawnpointsRatingFunc( GAMETYPE )
-	ratingFunc( isTitan ? TD_TITAN : TD_PILOT, spawnpoints, team, player )
+	bool useTitanSpawnLogic = isTitan && !useStartSpawnpoint && GAMETYPE != FD
+	if ( useTitanSpawnLogic && !IsFFAGame() )
+	{
+		RateSpawnpoints_TeamBased( TD_TITAN, spawnpoints, team, player )
+	}
+	else
+	{
+		void functionref( int, array<entity>, int, entity ) ratingFunc = isTitan ? GameMode_GetTitanSpawnpointsRatingFunc( GAMETYPE ) : GameMode_GetPilotSpawnpointsRatingFunc( GAMETYPE )
+		ratingFunc( isTitan ? TD_TITAN : TD_PILOT, spawnpoints, team, player )
+	}
 	
 	if ( isTitan )
 	{
@@ -166,7 +182,7 @@ entity function FindSpawnPoint( entity player, bool isTitan, bool useStartSpawnp
 		spawnpoints = useStartSpawnpoint ? SpawnPoints_GetPilotStart( team ) : SpawnPoints_GetPilot()
 	}
 	
-	entity spawnpoint = GetBestSpawnpoint( player, spawnpoints )
+	entity spawnpoint = GetBestSpawnpoint( player, spawnpoints, isTitan, useStartSpawnpoint )
 		
 	spawnpoint.s.lastUsedTime = Time()
 	player.SetLastSpawnPoint( spawnpoint )
@@ -174,14 +190,38 @@ entity function FindSpawnPoint( entity player, bool isTitan, bool useStartSpawnp
 	return spawnpoint
 }
 
-entity function GetBestSpawnpoint( entity player, array<entity> spawnpoints )
+entity function GetBestSpawnpoint( entity player, array<entity> spawnpoints, bool isTitan = false, bool useStartSpawnpoint = false )
 {
-	// not really 100% sure on this randomisation, needs some thought
+	bool useTitanSpawnLogic = isTitan && !useStartSpawnpoint && GAMETYPE != FD
+
 	array<entity> validSpawns
-	foreach ( entity spawnpoint in spawnpoints )
+	if ( useTitanSpawnLogic )
 	{
-		if ( IsSpawnpointValid( spawnpoint, player.GetTeam() ) )
-			validSpawns.append( spawnpoint )
+		var svmModel = BuildTitanSvmModel()
+		foreach ( entity spawnpoint in spawnpoints )
+		{
+			if ( IsTitanSpawnpointValid( spawnpoint, player.GetTeam(), svmModel ) )
+				validSpawns.append( spawnpoint )
+		}
+
+		// If SVM territory filtering excluded every spawnpoint, retry without SVM before giving up on safety checks.
+		if ( validSpawns.len() == 0 && svmModel != null )
+		{
+			foreach ( entity spawnpoint in spawnpoints )
+			{
+				if ( IsTitanSpawnpointValid( spawnpoint, player.GetTeam(), null ) )
+					validSpawns.append( spawnpoint )
+			}
+		}
+	}
+	else
+	{
+		// not really 100% sure on this randomisation, needs some thought
+		foreach ( entity spawnpoint in spawnpoints )
+		{
+			if ( IsSpawnpointValid( spawnpoint, player.GetTeam() ) )
+				validSpawns.append( spawnpoint )
+		}
 	}
 	
 	if ( !validSpawns.len() )
@@ -204,8 +244,321 @@ entity function GetBestSpawnpoint( entity player, array<entity> spawnpoints )
 			validSpawns.append( start )
 		}
 	}
+
+	if ( useTitanSpawnLogic && ENABLE_BETTER_TITAN_SPAWNPOINT_CHOICE && validSpawns.len() > 1 )
+		return GetBetterSpawnPoint_Titan( player, validSpawns )
 	
 	return validSpawns.getrandom() // slightly randomize it
+}
+
+var function BuildTitanSvmModel()
+{
+	if ( !ENABLE_TITAN_SVM_PREDICT || IsFFAGame() )
+		return null
+
+	array<table> data
+	table<int, bool> seenTeams
+	foreach ( entity p in GetPlayerArray() )
+	{
+		if ( !IsAlive( p ) )
+			continue
+
+		int pTeam = p.GetTeam()
+		if ( pTeam != TEAM_IMC && pTeam != TEAM_MILITIA )
+			continue
+
+		seenTeams[ pTeam ] <- true
+		data.append({
+			pos = p.GetOrigin(),
+			team = pTeam
+		})
+	}
+
+	// SVM needs at least 2 distinct teams to form a territory boundary.
+	if ( seenTeams.len() < 2 || data.len() == 0 )
+		return null
+
+	return NSSvmTrain( data )
+}
+
+bool function IsTitanSpawnpointValid( entity spawnpoint, int team, var svmModel )
+{
+	if ( !spawnpoint.HasKey( "ignoreGamemode" ) || ( spawnpoint.HasKey( "ignoreGamemode" ) && spawnpoint.kv.ignoreGamemode == "0" ) )
+	{
+		if ( file.spawnpointGamemodeOverride != "" )
+		{
+			string gamemodeKey = "gamemode_" + file.spawnpointGamemodeOverride
+			if ( spawnpoint.HasKey( gamemodeKey ) && ( spawnpoint.kv[ gamemodeKey ] == "0" || spawnpoint.kv[ gamemodeKey ] == "" ) )
+				return false
+		}
+		else if ( GameModeRemove( spawnpoint ) )
+			return false
+	}
+
+	int compareTeam = spawnpoint.GetTeam()
+	if ( HasSwitchedSides() && ( compareTeam == TEAM_MILITIA || compareTeam == TEAM_IMC ) )
+		compareTeam = GetOtherTeam( compareTeam )
+
+	if ( svmModel != null && spawnpoint.GetTeam() <= 0 )
+	{
+		if ( NSSvmPredict( svmModel, spawnpoint.GetOrigin() ) != team )
+			return false
+	}
+
+	foreach ( bool functionref( entity, int ) customValidationRule in file.customSpawnpointValidationRules )
+		if ( !customValidationRule( spawnpoint, team ) )
+			return false
+
+	if ( spawnpoint.GetTeam() > 0 && compareTeam != team && !IsFFAGame() )
+		return false
+
+	if ( spawnpoint.IsOccupied() )
+		return false
+
+	if ( Time() - spawnpoint.s.lastUsedTime <= 10.0 )
+		return false
+
+	foreach ( k, NoSpawnArea noSpawnArea in file.noSpawnAreas )
+	{
+		if ( Distance( noSpawnArea.position, spawnpoint.GetOrigin() ) > noSpawnArea.radius )
+			continue
+
+		if ( noSpawnArea.blockedTeam != TEAM_INVALID && noSpawnArea.blockedTeam == team )
+			return false
+
+		if ( noSpawnArea.blockOtherTeams != TEAM_INVALID && noSpawnArea.blockOtherTeams != team )
+			return false
+	}
+
+	array<entity> projectiles = GetProjectileArrayEx( "any", TEAM_ANY, TEAM_ANY, spawnpoint.GetOrigin(), TITAN_PROJECTILE_RANGE )
+	foreach ( entity projectile in projectiles )
+		if ( IsValid( projectile ) && projectile.GetTeam() != team )
+			return false
+
+	return !spawnpoint.IsVisibleToEnemies( team )
+}
+
+entity function GetBetterSpawnPoint_Titan( entity spawningPlayer, array<entity> points )
+{
+	int team = spawningPlayer.GetTeam()
+	bool isFFA = IsFFAGame()
+
+	array<vector> friendlyPositions
+	array<vector> enemyPositions
+	array<entity> friendlyUnits
+	array<entity> enemyUnits
+	array<entity> enemyPlayers
+
+	bool hasAliveUnit = false
+
+	// Collect alive player Titans (and alive pilots in mixed/LTS modes) plus active Auto-Titans.
+	foreach ( entity p in GetPlayerArray() )
+	{
+		if ( p == spawningPlayer || !IsAlive( p ) )
+			continue
+
+		hasAliveUnit = true
+		if ( !isFFA && p.GetTeam() == team )
+		{
+			friendlyPositions.append( p.GetOrigin() )
+			friendlyUnits.append( p )
+		}
+		else
+		{
+			enemyPositions.append( p.GetOrigin() )
+			enemyUnits.append( p )
+			enemyPlayers.append( p )
+		}
+	}
+
+	foreach ( entity titan in GetTitanArray() )
+	{
+		if ( !IsAlive( titan ) || titan.IsPlayer() )
+			continue
+
+		int titanTeam = titan.GetTeam()
+		if ( titanTeam != TEAM_IMC && titanTeam != TEAM_MILITIA )
+			continue
+
+		hasAliveUnit = true
+		if ( !isFFA && titanTeam == team )
+		{
+			friendlyPositions.append( titan.GetOrigin() )
+			friendlyUnits.append( titan )
+		}
+		else
+		{
+			enemyPositions.append( titan.GetOrigin() )
+			enemyUnits.append( titan )
+		}
+	}
+
+	if ( !hasAliveUnit || points.len() <= 1 )
+		return points[ RandomInt( points.len() ) ]
+
+	bool hasFriendly = friendlyPositions.len() > 0
+	bool hasEnemy = enemyPositions.len() > 0
+
+	vector friendlyCenter = <0, 0, 0>
+	if ( hasFriendly )
+	{
+		foreach ( vector pos in friendlyPositions )
+			friendlyCenter += pos
+		friendlyCenter /= friendlyPositions.len()
+	}
+
+	vector enemyCenter = <0, 0, 0>
+	if ( hasEnemy )
+	{
+		foreach ( vector pos in enemyPositions )
+			enemyCenter += pos
+		enemyCenter /= enemyPositions.len()
+	}
+
+	vector mapControlCenter = ( hasFriendly && hasEnemy ) ? ( ( friendlyCenter + enemyCenter ) * 0.5 ) : <0, 0, 0>
+	float mapControlRadius = ( hasFriendly && hasEnemy ) ? ( Distance( friendlyCenter, enemyCenter ) * 0.6 ) : 0.0
+
+	float weightSave = -999999.0
+	int target = -1
+	float bestFallbackEnemyDist = -1.0
+	int fallbackTarget = 0
+
+	foreach ( int index, entity point in points )
+	{
+		vector pointPos = point.GetOrigin()
+		float weight = 0.0
+		bool inDangerZone = false
+		float nearestEnemyDist = 999999.0
+
+		// 1. Team center distance weights (close to friendly center, far from enemy center).
+		if ( hasFriendly )
+		{
+			float distToFriendlyCenter = Distance( pointPos, friendlyCenter )
+			weight += ( 1.0 - ( distToFriendlyCenter / 6000.0 ) ) * 20.0
+		}
+		if ( hasEnemy )
+		{
+			float distToEnemyCenter = Distance( pointPos, enemyCenter )
+			weight += ( distToEnemyCenter / 6000.0 ) * 40.0
+		}
+
+		// 2. Map control region bonus.
+		if ( mapControlRadius > 1.0 )
+		{
+			float distToMapControl = Distance( pointPos, mapControlCenter )
+			if ( distToMapControl < mapControlRadius )
+				weight += TITAN_MAP_CONTROL_WEIGHT * ( 1.0 - ( distToMapControl / mapControlRadius ) )
+		}
+
+		// 3. Enemy threat distance check.
+		foreach ( entity enemy in enemyUnits )
+		{
+			float distance = Distance( enemy.GetOrigin(), pointPos )
+			if ( distance < nearestEnemyDist )
+				nearestEnemyDist = distance
+
+			if ( distance <= TITAN_SAFE_SPAWN_DISTANCE )
+			{
+				inDangerZone = true
+			}
+			else if ( distance <= TITAN_COMBAT_RANGE )
+			{
+				weight -= 30.0 + ( 1.0 - distance / TITAN_COMBAT_RANGE ) * 20.0
+			}
+			else if ( distance <= TITAN_COMBAT_RANGE * 1.5 )
+			{
+				weight -= 10.0 + ( 1.0 - distance / ( TITAN_COMBAT_RANGE * 1.5 ) ) * 8.0
+			}
+		}
+
+		if ( nearestEnemyDist > bestFallbackEnemyDist )
+		{
+			bestFallbackEnemyDist = nearestEnemyDist
+			fallbackTarget = index
+		}
+
+		if ( inDangerZone )
+			continue
+
+		// 4. Nearby safe friendly support.
+		float closestFriendlyDist = 99999.0
+		bool hasCoveringFriendly = false
+		foreach ( entity friendly in friendlyUnits )
+		{
+			float distance = Distance( friendly.GetOrigin(), pointPos )
+			closestFriendlyDist = min( closestFriendlyDist, distance )
+
+			if ( distance < 2000.0 && IsAlive( friendly ) )
+			{
+				bool friendlyInCombat = false
+				foreach ( entity enemy in enemyUnits )
+				{
+					if ( Distance( enemy.GetOrigin(), friendly.GetOrigin() ) < TITAN_COMBAT_RANGE )
+					{
+						friendlyInCombat = true
+						break
+					}
+				}
+
+				if ( !friendlyInCombat )
+				{
+					hasCoveringFriendly = true
+					weight += 8.0 * ( 1.0 - distance / 2000.0 )
+				}
+			}
+		}
+
+		// 5. Strategic flank positioning when spawning away from friendlies.
+		if ( hasFriendly && closestFriendlyDist > 2500.0 && !hasCoveringFriendly )
+		{
+			bool isGoodFlank = true
+			int visibleEnemies = 0
+			foreach ( entity enemyPlayer in enemyPlayers )
+			{
+				if ( Distance( enemyPlayer.GetOrigin(), pointPos ) < 3000.0 &&
+					PlayerCanSee( enemyPlayer, point, false, 60 ) )
+				{
+					visibleEnemies++
+					if ( visibleEnemies > 1 )
+					{
+						isGoodFlank = false
+						break
+					}
+				}
+			}
+
+			if ( isGoodFlank && visibleEnemies == 1 )
+				weight += 8.0
+			else if ( isGoodFlank )
+				weight += 4.0
+		}
+
+		// 6. Enemy LOS cover bonus.
+		if ( enemyPlayers.len() > 0 )
+		{
+			int coverCount = 0
+			foreach ( entity enemyPlayer in enemyPlayers )
+			{
+				if ( !PlayerCanSee( enemyPlayer, point, true, 90 ) )
+					coverCount++
+			}
+
+			if ( coverCount >= enemyPlayers.len() * 0.7 )
+				weight += 15.0
+		}
+
+		if ( weight > weightSave )
+		{
+			weightSave = weight
+			target = index
+		}
+	}
+
+	if ( target >= 0 )
+		return points[ target ]
+
+	// Every candidate was within TITAN_SAFE_SPAWN_DISTANCE (e.g. crowded map): pick the furthest from any enemy.
+	return points[ fallbackTarget ]
 }
 
 bool function IsSpawnpointValid( entity spawnpoint, int team )
@@ -394,6 +747,45 @@ void function RateSpawnpoints_Frontline( int checkClass, array<entity> spawnpoin
 	float rating = RandomFloatRange( 0.0, 100.0 )
 	foreach ( entity spawnpoint in spawnpoints )
 		spawnpoint.CalculateRating( checkClass, player.GetTeam(), rating, rating )
+}
+
+void function RateSpawnpoints_TeamBased( int checkClass, array<entity> spawnpoints, int team, entity player )
+{
+	array<vector> friendlyPos
+	array<vector> enemyPos
+
+	foreach ( entity p in GetPlayerArray() )
+	{
+		if ( !IsAlive( p ) )
+			continue
+		if ( p.GetTeam() == team )
+			friendlyPos.append( p.GetOrigin() )
+		else
+			enemyPos.append( p.GetOrigin() )
+	}
+
+	if ( friendlyPos.len() == 0 || enemyPos.len() == 0 )
+		return
+
+	vector friendlyCenter = <0, 0, 0>
+	foreach ( vector pos in friendlyPos )
+		friendlyCenter += pos
+	friendlyCenter /= friendlyPos.len()
+
+	vector enemyCenter = <0, 0, 0>
+	foreach ( vector pos in enemyPos )
+		enemyCenter += pos
+	enemyCenter /= enemyPos.len()
+
+	foreach ( entity spawnpoint in spawnpoints )
+	{
+		vector spawnPos = spawnpoint.GetOrigin()
+		float distToFriendly = Distance( spawnPos, friendlyCenter )
+		float distToEnemy = Distance( spawnPos, enemyCenter )
+
+		float rating = ( 1.0 - ( distToFriendly / 5000.0 ) ) * 50.0 + ( distToEnemy / 5000.0 ) * 50.0
+		spawnpoint.CalculateRating( checkClass, team, rating, rating )
+	}
 }
 
 // spawnzones

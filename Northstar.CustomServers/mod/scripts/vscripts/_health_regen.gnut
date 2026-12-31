@@ -1,5 +1,6 @@
 
 global function HealthRegen_Init
+global function IsHealActive
 
 global function PilotHealthRegenThinkSP
 global function PilotShieldHealthUpdate
@@ -109,7 +110,14 @@ void function PilotHealthRegenThinkMP( entity player )
 			continue
 		}
 
+		#if SERVER && MP
+			int beforeRegen = player.GetHealth()
+		#endif
 		player.SetHealth( min( player.GetMaxHealth(), player.GetHealth() + healthRegenRate ) )
+		#if SERVER && MP
+			if ( CombatLog_IsEnabled() )
+				CombatLog_OnHeal( player, player, beforeRegen, -1, IsHealActive( player ) ? "stim" : "passive" )
+		#endif
 		if ( player.GetHealth() == player.GetMaxHealth() )
 		{
 			ClearRecentDamageHistory( player )

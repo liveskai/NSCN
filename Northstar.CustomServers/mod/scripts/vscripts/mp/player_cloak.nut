@@ -62,6 +62,7 @@ void function EnableCloak( entity player, float duration, float fadeIn = CLOAK_F
 
 void function AICalloutCloak( entity player )
 {
+	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "OnDeath" )
 
 	wait CLOAK_FADE_IN //Give it a beat after cloak has finishing cloaking in
@@ -119,6 +120,7 @@ void function DisableCloakForever( entity player, float fadeOut = CLOAK_FADE_OUT
 
 void function HandleCloakEnd( entity player )
 {
+	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "OnDeath" )
 	player.EndSignal( "OnEMPPilotHit" )
 	player.EndSignal( "OnChangedPlayerClass" )

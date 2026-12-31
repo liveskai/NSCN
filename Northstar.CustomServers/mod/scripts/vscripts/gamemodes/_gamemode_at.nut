@@ -1236,12 +1236,18 @@ function OnPlayerUseBank( bank, player )
 	}
 
 	// Prevent more than one instance of this thread running
+	if ( !( player in file.playerBankUploading ) )
+		file.playerBankUploading[ player ] <- false
+
 	if ( !file.playerBankUploading[ player ] )
 		thread PlayerUploadingBonus_Threaded( bank, player )
 }
 
 bool function ATSendDepositTipToPlayer( entity player, string message )
 {
+	if ( !( player in file.playerHudMessageAllowedTime ) )
+		file.playerHudMessageAllowedTime[ player ] <- 0.0
+
 	if ( Time() < file.playerHudMessageAllowedTime[ player ] )
 		return false
 	
@@ -1277,7 +1283,8 @@ void function PlayerUploadingBonus_Threaded( entity bank, entity player )
 		{
 			if ( IsValid( player ) )
 			{
-				file.playerBankUploading[ player ] = false
+				if ( player in file.playerBankUploading )
+					file.playerBankUploading[ player ] = false
 
 				// Clean up looping sound
 				StopSoundOnEntity( player, "HUD_MP_BountyHunt_BankBonusPts_Ticker_Loop_1P" )
@@ -1692,6 +1699,9 @@ void function BountyBossHighlightThink( entity titan )
 
 void function OnBountyTitanPostDamage( entity titan, var damageInfo )
 {
+	if ( !( titan in file.bountyTitanRewards ) )
+		return
+
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
 	if ( !IsValid( attacker ) ) // delayed by projectile shots
 		return
@@ -1705,8 +1715,12 @@ void function OnBountyTitanPostDamage( entity titan, var damageInfo )
 
 	int rewardSegment = ATTRITION_SCORE_BOSS_DAMAGE
 	int healthSegment = titan.GetMaxHealth() / rewardSegment
+	if ( healthSegment <= 0 )
+		return
 
 	// sometimes damage is not enough to add 1 point, we save the damage for player's next attack
+	if ( !( attacker in file.playerSavedBountyDamage ) )
+		file.playerSavedBountyDamage[ attacker ] <- {}
 	if ( !( titan in file.playerSavedBountyDamage[ attacker ] ) )
 		file.playerSavedBountyDamage[ attacker ][ titan ] <- 0
 
@@ -1731,6 +1745,20 @@ void function OnBountyTitanPostDamage( entity titan, var damageInfo )
 
 void function OnBountyTitanKilled( entity titan, var damageInfo )
 {
+	if ( !( titan in file.bountyTitanRewards ) )
+		return
+
+	int rewardLeft = file.bountyTitanRewards[ titan ]
+	delete file.bountyTitanRewards[ titan ]
+	RemoveEntityCallback_OnPostDamaged( titan, OnBountyTitanPostDamage )
+
+	// remove this bounty's damage saver
+	foreach ( entity player in GetPlayerArray() )
+	{
+		if ( player in file.playerSavedBountyDamage && titan in file.playerSavedBountyDamage[ player ] )
+			delete file.playerSavedBountyDamage[ player ][ titan ]
+	}
+
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
 	if ( !IsValid( attacker ) ) // delayed by projectile shots
 		return
@@ -1744,17 +1772,8 @@ void function OnBountyTitanKilled( entity titan, var damageInfo )
 
 	// add all remaining reward to attacker
 	// bounty killed bonus handled by AT_PlayerOrNPCKilledScoreEvent()
-	int rewardLeft = file.bountyTitanRewards[ titan ]
-	delete file.bountyTitanRewards[ titan ]
 	if ( rewardLeft > 0 )
 		AT_AddPlayerBonusPointsForBossDamaged( attacker, titan, rewardLeft, damageInfo )
-
-	// remove this bounty's damage saver
-	foreach ( entity player in GetPlayerArray() )
-	{
-		if ( titan in file.playerSavedBountyDamage[ player ] )
-			delete file.playerSavedBountyDamage[ player ][ titan ]
-	}
 
 	// faction dialogue
 	int team = attacker.GetTeam()

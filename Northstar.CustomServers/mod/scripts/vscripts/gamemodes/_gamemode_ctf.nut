@@ -36,6 +36,7 @@ void function CaptureTheFlag_Init()
 	SetRoundWinningKillReplayKillClasses( false, false ) // make these fully manual
 	
 	AddCallback_OnClientConnected( CTFInitPlayer )
+	AddCallback_OnClientDisconnected( CTFOnClientDisconnected )
 
 	AddCallback_GameStateEnter( eGameState.Prematch, CreateFlags )
 	AddCallback_GameStateEnter( eGameState.Epilogue, RemoveFlags )
@@ -101,6 +102,14 @@ void function CTFInitPlayer( entity player )
 	
 	vector militiaSpawn = file.militiaFlagSpawn.GetOrigin()
 	Remote_CallFunction_NonReplay( player, "ServerCallback_SetFlagHomeOrigin", TEAM_MILITIA, militiaSpawn.x, militiaSpawn.y, militiaSpawn.z )
+}
+
+void function CTFOnClientDisconnected( entity player )
+{
+	while ( file.imcCaptureAssistList.contains( player ) )
+		file.imcCaptureAssistList.removebyvalue( player )
+	while ( file.militiaCaptureAssistList.contains( player ) )
+		file.militiaCaptureAssistList.removebyvalue( player )
 }
 
 void function OnPlayerKilled( entity victim, entity attacker, var damageInfo )
@@ -299,10 +308,10 @@ void function DropFlagIfPhased( entity player, entity flag )
 	player.EndSignal( "StartPhaseShift" )
 	player.EndSignal( "OnDestroy" )
 	
-	OnThreadEnd( function() : ( player ) 
+	OnThreadEnd( function() : ( player, flag ) 
 	{
 		if (GetGameState() == eGameState.Playing || GetGameState() == eGameState.SuddenDeath)
-			DropFlag( player, true )
+			DropFlag( player, true, flag )
 	})
 	// the IsValid check is purely to prevent a crash due to a destroyed flag (epilogue)
 	while( IsValid(flag) && flag.GetParent() == player )
@@ -311,17 +320,42 @@ void function DropFlagIfPhased( entity player, entity flag )
 
 void function DropFlagForBecomingTitan( entity pilot, entity titan )
 {
+	if ( !IsValid( pilot ) )
+		return
+
 	DropFlag( pilot, true )
 }
 
-void function DropFlag( entity player, bool realDrop = true )
+void function DropFlag( entity player, bool realDrop = true, entity flag = null )
 {
-	entity flag = GetFlagForTeam( GetOtherTeam( player.GetTeam() ) )
-	
-	if ( flag.GetParent() != player )
+	bool playerValid = IsValid( player )
+	if ( !IsValid( flag ) )
+	{
+		if ( playerValid && IsIMCOrMilitiaTeam( player.GetTeam() ) )
+			flag = GetFlagForTeam( GetOtherTeam( player.GetTeam() ) )
+		else if ( IsValid( file.imcFlag ) && file.imcFlag.GetParent() == player )
+			flag = file.imcFlag
+		else if ( IsValid( file.militiaFlag ) && file.militiaFlag.GetParent() == player )
+			flag = file.militiaFlag
+	}
+
+	if ( !IsValid( flag ) )
 		return
-		
-	print( player + " dropped the flag!" )
+
+	int flagTeam = flag.GetTeam()
+	if ( flag.GetParent() != player )
+	{
+		bool flagStillMarkedAway = GetGlobalNetInt( flagTeam == TEAM_IMC ? "imcFlagState" : "milFlagState" ) == eFlagState.Away
+		if ( playerValid || flag.GetParent() != null || !flagStillMarkedAway )
+			return
+	}
+
+	int carrierTeam = GetOtherTeam( flagTeam )
+
+	if ( playerValid )
+		print( player + " dropped the flag!" )
+	else
+		print( "Disconnected player dropped the flag!" )
 	
 	flag.ClearParent()
 	flag.SetAngles( < 0, 0, 0 > )
@@ -332,23 +366,31 @@ void function DropFlag( entity player, bool realDrop = true )
 		// start drop timeout countdown
 		thread TrackFlagDropTimeout( flag )
 	
-		// add to capture assists
-		if ( player.GetTeam() == TEAM_IMC )
-			file.imcCaptureAssistList.append( player )
+		if ( playerValid )
+		{
+			// add to capture assists
+			if ( carrierTeam == TEAM_IMC )
+				file.imcCaptureAssistList.append( player )
+			else
+				file.militiaCaptureAssistList.append( player )
+
+			// do notifications
+			MessageToPlayer( player, eEventNotifications.YouDroppedTheEnemyFlag )
+			EmitSoundOnEntityOnlyToPlayer( player, player, "UI_CTF_1P_FlagDrop" )
+
+			MessageToTeam( carrierTeam, eEventNotifications.PlayerDroppedEnemyFlag, player, player )
+			// todo need a sound here maybe
+			MessageToTeam( flagTeam, eEventNotifications.PlayerDroppedFriendlyFlag, player, player )
+			// todo need a sound here maybe
+		}
 		else
-			file.militiaCaptureAssistList.append( player )
-
-		// do notifications
-		MessageToPlayer( player, eEventNotifications.YouDroppedTheEnemyFlag )
-		EmitSoundOnEntityOnlyToPlayer( player, player, "UI_CTF_1P_FlagDrop" )
-
-		MessageToTeam( player.GetTeam(), eEventNotifications.PlayerDroppedEnemyFlag, player, player )
-		// todo need a sound here maybe
-		MessageToTeam( GetOtherTeam( player.GetTeam() ), eEventNotifications.PlayerDroppedFriendlyFlag, player, player )
-		// todo need a sound here maybe
+		{
+			MessageToTeam( carrierTeam, eEventNotifications.PlayerDroppedEnemyFlag, null, null )
+			MessageToTeam( flagTeam, eEventNotifications.PlayerDroppedFriendlyFlag, null, null )
+		}
 	}
 	
-	SetFlagStateForTeam( flag.GetTeam(), eFlagState.Home ) // used for return prompt
+	SetFlagStateForTeam( flagTeam, eFlagState.Home ) // used for return prompt
 }
 
 void function TrackFlagDropTimeout( entity flag )
@@ -369,7 +411,7 @@ void function ResetFlag( entity flag )
 	flag.s.canTake = false
 	
 	if ( flag.GetParent() != null )
-		DropFlag( flag.GetParent(), false )
+		DropFlag( flag.GetParent(), false, flag )
 	
 	entity spawn
 	if ( flag.GetTeam() == TEAM_IMC )
@@ -405,6 +447,7 @@ void function CaptureFlag( entity player, entity flag )
 	AddTeamScore( team, 1 )
 	AddPlayerScore( player, "FlagCapture", player )
 	player.AddToPlayerGameStat( PGS_ASSAULT_SCORE, 1 ) // add 1 to captures on scoreboard
+	Matchmaker_OnFlagCaptured( player )
 	SetRoundWinningKillReplayAttacker( player ) // set attacker for last cap replay
 	
 	array<entity> assistList
@@ -415,6 +458,8 @@ void function CaptureFlag( entity player, entity flag )
 	
 	foreach( entity assistPlayer in assistList )
 	{
+		if ( !IsValid( assistPlayer ) )
+			continue
 		if ( player != assistPlayer )
 			AddPlayerScore( assistPlayer, "FlagCaptureAssist", player )
 		if( !HasPlayerCompletedMeritScore( assistPlayer ) )
@@ -473,6 +518,9 @@ void function OnPlayerExitsFlagReturnTrigger( entity trigger, entity player )
 		flag = file.imcFlag
 	else
 		flag = file.militiaFlag
+
+	if ( !IsValid( flag ) || !IsValid( player ) )
+		return
 		
 	if ( !player.IsPlayer() || player.IsTitan() || player.GetTeam() != flag.GetTeam() || IsFlagHome( flag ) || flag.GetParent() != null )
 		return
@@ -489,15 +537,23 @@ void function TryReturnFlag( entity player, entity flag )
 	OnThreadEnd( function() : ( player )
 	{
 		// cleanup
-		Remote_CallFunction_NonReplay( player, "ServerCallback_CTF_StopReturnFlagProgressBar" )
-		StopSoundOnEntity( player, "UI_CTF_1P_FlagReturnMeter" )
+		if ( IsValid( player ) )
+		{
+			Remote_CallFunction_NonReplay( player, "ServerCallback_CTF_StopReturnFlagProgressBar" )
+			StopSoundOnEntity( player, "UI_CTF_1P_FlagReturnMeter" )
+		}
 	})
 	
 	player.EndSignal( "FlagReturnEnded" )
 	flag.EndSignal( "FlagReturnEnded" ) // avoid multiple players to return one flag at once
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
+	flag.EndSignal( "OnDestroy" )
 	
 	wait CTF_GetFlagReturnTime()
+	
+	if ( !IsValid( player ) || !IsValid( flag ) )
+		return
 	
 	// flag return succeeded
 	// return flag
@@ -508,6 +564,7 @@ void function TryReturnFlag( entity player, entity flag )
 	MessageToPlayer( player, eEventNotifications.YouReturnedFriendlyFlag )
 	AddPlayerScore( player, "FlagReturn", player )
 	player.AddToPlayerGameStat( PGS_DEFENSE_SCORE, 1 )
+	Matchmaker_OnFlagReturned( player )
 	
 	if( !HasPlayerCompletedMeritScore( player ) )
 	{

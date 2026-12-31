@@ -42,6 +42,8 @@ void function SelectFirstHiddenDelayed()
 	wait 10.0 + RandomFloat( 5.0 )
 
 	array<entity> players = GetPlayerArray()
+	if ( players.len() == 0 )
+		return
 	entity hidden = players[ RandomInt( players.len() ) ]
 
 	if (hidden != null || IsAlive(hidden))
@@ -116,8 +118,11 @@ void function RespawnHidden(entity player)
 
 void function GiveArcGrenade(entity player)
 {
+	if ( !IsValid( player ) )
+		return
+	player.EndSignal( "OnDestroy" )
 	wait 45.0
-	if (IsAlive(player) || player != null)
+	if ( IsValid( player ) && IsAlive( player ) )
 		player.GiveOffhandWeapon( "mp_weapon_grenade_emp", OFFHAND_ORDNANCE );
 }
 
@@ -126,7 +131,7 @@ void function HiddenOnPlayerKilled( entity victim, entity attacker, var damageIn
 	if ( !victim.IsPlayer() || GetGameState() != eGameState.Playing )
 		return
 
-	if ( attacker.IsPlayer() )
+	if ( IsValid( attacker ) && attacker.IsPlayer() )
 	{
 		// increase kills by 1
 		attacker.SetPlayerGameStat( PGS_ASSAULT_SCORE, attacker.GetPlayerGameStat( PGS_ASSAULT_SCORE ) + 1 )
@@ -154,7 +159,7 @@ void function RemoveHidden()
 {
 	foreach (entity player in GetPlayerArray())
 	{
-		if (player.GetTeam() == TEAM_IMC && player != null)
+		if ( IsValid( player ) && player.GetTeam() == TEAM_IMC )
 			player.kv.VisibilityFlags = ENTITY_VISIBLE_TO_EVERYONE
 	}
 }
@@ -194,7 +199,11 @@ void function PredatorMain( entity player )
 				float waittime = RandomFloat( 0.5 )
 				wait waittime
 				player.kv.VisibilityFlags = ENTITY_VISIBLE_TO_EVERYONE
-				file.isVisible = true
+				if ( !file.isVisible )
+				{
+					file.isVisible = true
+					player.Signal( "VisibleNotification" )
+				}
 			}
 		}
 	}
@@ -202,24 +211,40 @@ void function PredatorMain( entity player )
 
 void function VisibleNotification( entity player )
 {
-        player.EndSignal( "OnDeath" )
-        player.EndSignal( "OnDestroy" )
-	while (IsAlive(player))
-	{
-		WaitFrame()
-		if (!file.isVisible)
+	if ( !IsValid( player ) )
+		return
+	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
+
+	bool showingVisible = false
+
+	OnThreadEnd(
+		function() : ( player )
 		{
-			NSDeleteStatusMessageOnPlayer( player, "visibleTitle" )
-			NSDeleteStatusMessageOnPlayer( player, "visibleDesc" )
-			continue
+			if ( IsValid( player ) && file.isVisible )
+			{
+				NSDeleteStatusMessageOnPlayer( player, "visibleTitle" )
+				NSDeleteStatusMessageOnPlayer( player, "visibleDesc" )
+			}
 		}
-		else
+	)
+
+	while ( IsAlive( player ) )
+	{
+		if ( file.isVisible && !showingVisible )
 		{
+			showingVisible = true
 			NSCreateStatusMessageOnPlayer( player, "You are visible!", "", "visibleTitle" )
 			NSCreateStatusMessageOnPlayer( player, "Note:", "Slow down to remain invisible!", "visibleDesc" )
-			player.WaitSignal( "VisibleNotification" )
-			continue
 		}
+		else if ( !file.isVisible && showingVisible )
+		{
+			showingVisible = false
+			NSDeleteStatusMessageOnPlayer( player, "visibleTitle" )
+			NSDeleteStatusMessageOnPlayer( player, "visibleDesc" )
+		}
+
+		player.WaitSignal( "VisibleNotification" )
 	}
 }
 

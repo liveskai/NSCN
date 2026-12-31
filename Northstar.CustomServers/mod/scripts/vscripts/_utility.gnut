@@ -2021,7 +2021,7 @@ void function KillFromInfo( entity ent, var damageInfo )
 	//float amount = DamageInfo_GetDamage( damageInfo )
 
 	// JFS: if the player became invalid, the attacker becomes the projectile which is bad
-	if ( attacker.IsProjectile() )
+	if ( !IsValid( attacker ) || attacker.IsProjectile() )
 		attacker = svGlobal.worldspawn
 
 	if ( !weapon )
@@ -3814,10 +3814,10 @@ float function ShieldModifyDamage( entity ent, var damageInfo )
 			entity attacker = DamageInfo_GetAttacker( damageInfo )
 			vector damageOrigin = GetDamageOrigin( damageInfo, ent )
 			int damageType = DamageInfo_GetCustomDamageType( damageInfo )
-			int attackerEHandle = attacker.GetEncodedEHandle()
+			int attackerEHandle = IsValid( attacker ) ? attacker.GetEncodedEHandle() : -1
 			int damageSourceId = DamageInfo_GetDamageSourceIdentifier( damageInfo )
 
-			if ( attacker.IsPlayer() )
+			if ( IsValid( attacker ) && attacker.IsPlayer() )
 				attacker.NotifyDidDamage( ent, DamageInfo_GetHitBox( damageInfo ), DamageInfo_GetDamagePosition( damageInfo ), damageType, shieldDamage, DamageInfo_GetDamageFlags( damageInfo ), DamageInfo_GetHitGroup( damageInfo ), DamageInfo_GetWeapon( damageInfo ), DamageInfo_GetDistFromAttackOrigin( damageInfo ) )
 			if ( ent.IsPlayer() )
 				Remote_CallFunction_Replay( ent, "ServerCallback_TitanTookDamage", shieldDamage, damageOrigin.x, damageOrigin.y, damageOrigin.z, damageType, damageSourceId, attackerEHandle, null, false, 0 )

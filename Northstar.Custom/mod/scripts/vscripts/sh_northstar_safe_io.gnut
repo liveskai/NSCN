@@ -32,49 +32,66 @@ void function NSHandleLoadResult( int handle, bool success, string result )
     if (!isValid)
         throw "Invalid IO callback handle"
 
+    void functionref( string ) onSuccess = null
+    void functionref( table ) onJSONSuccess = null
+    void functionref() onFailure = null
+
+    if (isJSONRequest)
+    {
+        onJSONSuccess = pendingJSONCallbacks[handle]
+        delete pendingJSONCallbacks[handle]
+    }
+    else
+    {
+        onSuccess = pendingCallbacks[handle]
+        delete pendingCallbacks[handle]
+    }
+
+    if (hasFailedCallback)
+    {
+        onFailure = failedCallbacks[handle]
+        delete failedCallbacks[handle]
+    }
+
     if (success)
     {
         if (isJSONRequest)
         {
+            table parsed
+            bool parseOk = true
             try
             {
-                table result = DecodeJSON(result, true)
-                pendingJSONCallbacks[handle](result)
+                parsed = DecodeJSON(result, true)
             }
             catch (ex)
             {
                 print(ex)
                 // parsing failed, setting 'success' to false, since we
                 // consider this a failure.
+                parseOk = false
                 success = false
             }
+            if (parseOk)
+                onJSONSuccess(parsed)
         }
         else
         {
-            pendingCallbacks[handle](result)
+            onSuccess(result)
         }
     }
     // don't use 'else', json might fail parsing and set 'success' to false.
     if (!success)
     {
-        if (hasFailedCallback)
-            failedCallbacks[handle]()
+        if (onFailure != null)
+            onFailure()
         else
         {
             if (isJSONRequest)
-                pendingJSONCallbacks[handle]({})
+                onJSONSuccess({})
             else
-                pendingCallbacks[handle]("")
+                onSuccess("")
         }
     }
-
-    if (isJSONRequest)
-        delete pendingJSONCallbacks[handle]
-    else
-        delete pendingCallbacks[handle]
-
-    if (hasFailedCallback)
-        delete failedCallbacks[handle]
 }
 
 array<string> function NSGetAllFiles( string path = "" )

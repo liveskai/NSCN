@@ -57,6 +57,11 @@ struct
 	array<tempMessage> popupMessageQueue
 	array<tempMessage> announcementQueue
 	array<tempMessage> infoMessageQueue
+
+	bool largeHandlerRunning = false
+	bool popupHandlerRunning = false
+	bool announcementHandlerRunning = false
+	bool infoHandlerRunning = false
 	
 	// table<id,rui>
 	table<string,var> statusMessageList
@@ -100,14 +105,31 @@ void function MessageUtils_ServerInit()
 {
 	AddClientCommandCallback( "vote", ClientCommand_Vote )
 	AddClientCommandCallback( "poll_respond", ClientCommand_PollRespond )
+	AddCallback_OnClientDisconnected( MessageUtils_OnClientDisconnected )
+}
+
+void function MessageUtils_OnClientDisconnected( entity player )
+{
+	if ( player in server.playerPollResponses )
+		delete server.playerPollResponses[ player ]
 }
 
 bool function ClientCommand_Vote( entity player, array<string> args )
 {
-	if( args.len() == 0 )
+	if ( args.len() == 0 )
 		return false
-	
-	ServerToClientStringCommand( player, "ServerHUDMessagePut " + eDataType.POLL_SELECT + " " + args[0] )
+
+	int choice
+	try
+	{
+		choice = args[0].tointeger()
+	}
+	catch ( ex )
+	{
+		return false
+	}
+
+	ServerToClientStringCommand( player, "ServerHUDMessagePut " + eDataType.POLL_SELECT + " " + choice )
 	return true
 }
 
@@ -116,7 +138,17 @@ bool function ClientCommand_PollRespond( entity player, array<string> args )
 	if( args.len() == 0 )
 		return false
 	
-	server.playerPollResponses[player] <- args[0].tointeger()
+	int response
+	try
+	{
+		response = args[0].tointeger()
+	}
+	catch ( ex )
+	{
+		return false
+	}
+
+	server.playerPollResponses[player] <- response
 	return true
 }
 
@@ -212,11 +244,6 @@ void function MessageUtils_ClientInit()
 	AddServerToClientStringCommandCallback( "ServerHUDMessageShow", ServerCallback_CreateServerHUDMessage )
 	// ServerHUDMessageRequest <eDataType> <Data>
 	AddServerToClientStringCommandCallback( "ServerHUDMessagePut", ServerCallback_UpdateServerHUDMessage )
-	
-	thread LargeMessageHandler_Threaded()
-	thread PopUpMessageHandler_Threaded()
-	thread AnnouncementMessageHandler_Threaded()
-	thread InfoMessageHandler_Threaded()
 }
 
 string function CombineArgsIntoString( array<string> args )
@@ -232,7 +259,20 @@ string function CombineArgsIntoString( array<string> args )
 
 void function ServerCallback_UpdateServerHUDMessage ( array<string> args )
 {
-	switch ( args[0].tointeger() )
+	if ( args.len() < 1 )
+		return
+
+	int dataType
+	try
+	{
+		dataType = args[0].tointeger()
+	}
+	catch ( ex )
+	{
+		return
+	}
+
+	switch ( dataType )
 	{
 		case eDataType.POLL_HEADER:
 			client.poll.header = CombineArgsIntoString( args )
@@ -241,10 +281,14 @@ void function ServerCallback_UpdateServerHUDMessage ( array<string> args )
 			client.poll.options.append( CombineArgsIntoString( args ) )
 			break
 		case eDataType.POLL_DURATION:
-			client.poll.duration = args[1].tofloat()
+			if ( args.len() < 2 )
+				return
+			try { client.poll.duration = args[1].tofloat() } catch ( ex ) { return }
 			break
 		case eDataType.POLL_SELECT:
-			thread SelectPollOption_Threaded( args[1].tointeger() )
+			if ( args.len() < 2 )
+				return
+			try { thread SelectPollOption_Threaded( args[1].tointeger() ) } catch ( ex ) { return }
 			break
 		case eDataType.TITLE:
 			client.temp.title = CombineArgsIntoString( args )
@@ -253,21 +297,31 @@ void function ServerCallback_UpdateServerHUDMessage ( array<string> args )
 			client.temp.description = CombineArgsIntoString( args )
 			break
 		case eDataType.DURATION:
-			client.temp.duration = args[1].tofloat()
+			if ( args.len() < 2 )
+				return
+			try { client.temp.duration = args[1].tofloat() } catch ( ex ) { return }
 			break
 		case eDataType.ASSET:
 			client.temp.image = CombineArgsIntoString( args )
 			break
 		case eDataType.COLOR:
-			client.temp.color = Vector( args[1].tofloat(), args[2].tofloat(), args[3].tofloat())
+			if ( args.len() < 4 )
+				return
+			try { client.temp.color = Vector( args[1].tofloat(), args[2].tofloat(), args[3].tofloat() ) } catch ( ex ) { return }
 			break
 		case eDataType.PRIORITY:
-			client.temp.priority = args[1].tointeger()
+			if ( args.len() < 2 )
+				return
+			try { client.temp.priority = args[1].tointeger() } catch ( ex ) { return }
 			break
 		case eDataType.STYLE:
-			client.temp.style = args[1].tointeger()
+			if ( args.len() < 2 )
+				return
+			try { client.temp.style = args[1].tointeger() } catch ( ex ) { return }
 			break
 		case eDataType.ID:
+			if ( args.len() < 2 )
+				return
 			client.id = args[1]
 			break
 	}
@@ -275,22 +329,43 @@ void function ServerCallback_UpdateServerHUDMessage ( array<string> args )
 
 void function ServerCallback_CreateServerHUDMessage ( array<string> args )
 {
-	switch ( args[0].tointeger() )
+	if ( args.len() < 1 )
+		return
+
+	int msgType
+	try
+	{
+		msgType = args[0].tointeger()
+	}
+	catch ( ex )
+	{
+		return
+	}
+
+	switch ( msgType )
 	{
 		case eMessageType.POLL:
 			thread ShowPollMessage_Threaded()
 			break
 		case eMessageType.LARGE:
 			client.largeMessageQueue.append( client.temp )
+			if ( !client.largeHandlerRunning )
+				thread LargeMessageHandler_Threaded()
 			break
 		case eMessageType.POPUP:
 			client.popupMessageQueue.append( client.temp )
+			if ( !client.popupHandlerRunning )
+				thread PopUpMessageHandler_Threaded()
 			break
 		case eMessageType.ANNOUNCEMENT:
 			client.announcementQueue.append( client.temp )
+			if ( !client.announcementHandlerRunning )
+				thread AnnouncementMessageHandler_Threaded()
 			break
 		case eMessageType.INFO:
 			client.infoMessageQueue.append( client.temp )
+			if ( !client.infoHandlerRunning )
+				thread InfoMessageHandler_Threaded()
 			break
 		case eMessageType.CREATE_STATUS:
 			CreateStatusMessage( client.id )
@@ -360,13 +435,17 @@ void function SelectPollOption_Threaded( int index )
 		return
 	
 	RuiSetFloat3( client.poll.ruis[ index ], "msgColor", ColorSelected )
-	EmitSoundOnEntity( GetLocalClientPlayer(), "menu_accept" )
+	entity localPlayer = GetLocalClientPlayer()
+	if ( IsValid( localPlayer ) )
+		EmitSoundOnEntity( localPlayer, "menu_accept" )
 	
 	float endTime = 1 + client.poll.duration
 	while( endTime > Time() && client.poll.pollActive )
 		WaitFrame()
 	
-	GetLocalClientPlayer().ClientCommand( "poll_respond " + index )
+	localPlayer = GetLocalClientPlayer()
+	if ( IsValid( localPlayer ) )
+		localPlayer.ClientCommand( "poll_respond " + index )
 	
 	foreach( var rui in client.poll.ruis )
 		RuiDestroyIfAlive( rui )
@@ -421,11 +500,16 @@ void function ShowPollMessage_Threaded()
 
 void function InfoMessageHandler_Threaded()
 {
-	while( true )
-	{
-		while( client.infoMessageQueue.len() == 0 )
-			WaitFrame()
+	client.infoHandlerRunning = true
+	OnThreadEnd(
+		function() : ()
+		{
+			client.infoHandlerRunning = false
+		}
+	)
 
+	while( client.infoMessageQueue.len() > 0 )
+	{
 		var rui = CreatePermanentCockpitRui( $"ui/death_hint_mp.rpak" )
 		RuiSetString( rui, "hintText", client.infoMessageQueue[0].description )
 		RuiSetGameTime( rui, "startTime", Time() )
@@ -441,11 +525,16 @@ void function InfoMessageHandler_Threaded()
 
 void function AnnouncementMessageHandler_Threaded()
 {
-	while( true )
+	client.announcementHandlerRunning = true
+	OnThreadEnd(
+		function() : ()
+		{
+			client.announcementHandlerRunning = false
+		}
+	)
+
+	while( client.announcementQueue.len() > 0 )
 	{
-		while( client.announcementQueue.len() == 0 )
-			WaitFrame()
-		
 		AnnouncementData announcement = Announcement_Create( client.announcementQueue[0].title )
 		Announcement_SetSubText( announcement, client.announcementQueue[0].description )
 		Announcement_SetTitleColor( announcement, client.announcementQueue[0].color )
@@ -453,7 +542,9 @@ void function AnnouncementMessageHandler_Threaded()
 		Announcement_SetPriority( announcement, client.announcementQueue[0].priority )
 		Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 		Announcement_SetStyle( announcement, client.announcementQueue[0].style )
-		AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+		entity viewPlayer = GetLocalViewPlayer()
+		if ( IsValid( viewPlayer ) )
+			AnnouncementFromClass( viewPlayer, announcement )
 
 		wait 5
 
@@ -463,11 +554,16 @@ void function AnnouncementMessageHandler_Threaded()
 
 void function LargeMessageHandler_Threaded()
 {
-	while( true )
-	{
-		while( client.largeMessageQueue.len() == 0 )
-			WaitFrame()
+	client.largeHandlerRunning = true
+	OnThreadEnd(
+		function() : ()
+		{
+			client.largeHandlerRunning = false
+		}
+	)
 
+	while( client.largeMessageQueue.len() > 0 )
+	{
 		var rui = CreatePermanentCockpitRui( $"ui/fd_tutorial_tip.rpak" )
 		RuiSetImage( rui, "backgroundImage", StringToAsset( strip( client.largeMessageQueue[0].image ) ) )
 		RuiSetString( rui, "titleText", client.largeMessageQueue[0].title )
@@ -484,11 +580,16 @@ void function LargeMessageHandler_Threaded()
 
 void function PopUpMessageHandler_Threaded()
 {
-	while( true )
-	{
-		while( client.popupMessageQueue.len() == 0 )
-			WaitFrame()
+	client.popupHandlerRunning = true
+	OnThreadEnd(
+		function() : ()
+		{
+			client.popupHandlerRunning = false
+		}
+	)
 
+	while( client.popupMessageQueue.len() > 0 )
+	{
 		var rui = CreateCockpitRui( $"ui/killdeath_info.rpak" )
 		RuiSetGameTime( rui, "startTime", Time() )
 		RuiSetFloat( rui, "duration", 20 ) // It has a weird end animation

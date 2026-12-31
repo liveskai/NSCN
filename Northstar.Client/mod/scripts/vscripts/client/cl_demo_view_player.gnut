@@ -1,0 +1,18 @@
+global function NSDemo_OnViewPlayerChanged
+
+// Called by native code when demo playback starts to show another player's view (ns_demo_spec). A kill replay creates all
+// players again, and the creation callback then prepares the view player. Here the player already exists.
+void function NSDemo_OnViewPlayerChanged()
+{
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	if ( !player.p.playerScriptsInitialized )
+		Init_PlayerScripts( player )
+
+	Minimap_OnViewPlayerChanged()
+
+	foreach ( callbackFunc in clGlobal.onLocalViewPlayerSpawnedCallbacks )
+		callbackFunc( player )
+}

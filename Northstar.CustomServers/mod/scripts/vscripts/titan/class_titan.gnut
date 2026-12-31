@@ -73,7 +73,16 @@ bool function ClientCommand_TitanEject( entity player, array<string> args )
 	if( args.len() < 1 ) 
 		return true
 
-	int ejectPressCount = args[ 0 ].tointeger()
+	int ejectPressCount
+	try
+	{
+		ejectPressCount = args[ 0 ].tointeger()
+	}
+	catch ( ex )
+	{
+		return true
+	}
+
 	if ( ejectPressCount < 3 )
 		return true
 

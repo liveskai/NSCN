@@ -666,7 +666,8 @@ function TitanSyncedMeleeAnimationsPlay( FirstPersonSequenceStruct attackerBodyS
 
 			if ( !IsAlive( attacker ) )
 			{
-				attacker.Anim_Stop()
+				if ( IsValid( attacker ) )
+					attacker.Anim_Stop()
 
 				if ( !e.thrown && IsAlive( target ) )
 				{
@@ -686,6 +687,7 @@ function TitanSyncedMeleeAnimationsPlay( FirstPersonSequenceStruct attackerBodyS
 	)
 
 	attacker.EndSignal( "OnDeath" )
+	attacker.EndSignal( "OnDestroy" )
 	target.EndSignal( "OnDestroy" )
 	target.EndSignal( "OnRespawnPlayer" )
 
@@ -963,7 +965,8 @@ void function MeleeThread_OgreVsTitan( SyncedMelee action, entity attacker, enti
 
 				if ( e.lostArm && IsAlive( target ) )
 				{
-					target.Die( attacker, attacker, { scriptType = DF_KILLSHOT, damageSourceId = eDamageSourceId.titan_execution } )
+					entity killAttacker = IsValid( attacker ) ? attacker : null
+					target.Die( killAttacker, killAttacker, { scriptType = DF_KILLSHOT, damageSourceId = eDamageSourceId.titan_execution } )
 					return
 				}
 				else if ( target.IsPlayer() )
@@ -975,6 +978,7 @@ void function MeleeThread_OgreVsTitan( SyncedMelee action, entity attacker, enti
 	)
 
 	attacker.EndSignal( "OnDeath" )
+	attacker.EndSignal( "OnDestroy" )
 
 	EmitDifferentSoundsOnEntityForPlayerAndWorld( "Ogre_1p_Sync_Melee", "Ogre_3p_Sync_Melee", attacker, attacker )
 
@@ -1226,7 +1230,8 @@ void function TitanVsTitan_3p( SyncedMelee action, entity attacker, entity targe
 
 				if ( IsAlive( target ) ) //Should have no need to PlayTitanCockpitSounds for target because the target is going to die
 				{
-					target.Die( attacker, attacker, { scriptType = DF_KILLSHOT, damageSourceId = eDamageSourceId.titan_execution } )
+					entity killAttacker = IsValid( attacker ) ? attacker : null
+					target.Die( killAttacker, killAttacker, { scriptType = DF_KILLSHOT, damageSourceId = eDamageSourceId.titan_execution } )
 				}
 				else if ( target.IsPlayer() )
 				{
@@ -1259,6 +1264,7 @@ void function TitanVsTitan_3p( SyncedMelee action, entity attacker, entity targe
 	)
 
 	attacker.EndSignal( "OnDeath" )
+	attacker.EndSignal( "OnDestroy" )
 	entity bossPlayer = target.GetBossPlayer()
 	if ( IsValid( bossPlayer ) ) //Executing an auto-Titan, when the pilot disconnects it destroys the auto-titan creating weird circumstances.
 		bossPlayer.EndSignal( "OnDestroy" )
@@ -1411,9 +1417,12 @@ void function Forced1PAttackerViewBodySequence( FirstPersonSequenceStruct attack
 	
 	OnThreadEnd( function() : ( attackerViewBody, attacker, camera )
 	{
-		attacker.ClearViewEntity()
-		camera.Destroy()
-		attackerViewBody.Destroy()
+		if ( IsValid( attacker ) )
+			attacker.ClearViewEntity()
+		if ( IsValid( camera ) )
+			camera.Destroy()
+		if ( IsValid( attackerViewBody ) )
+			attackerViewBody.Destroy()
 	})
 
 	FirstPersonSequence( attackerBodySequence, attackerViewBody, attacker )
@@ -1426,8 +1435,7 @@ void function Execution_ShowBattery( entity titan )
 		return
 	string titanType = GetSoulTitanSubClass( titanSoul )
 	entity batteryContainer = titanSoul.soul.batteryContainer
-	Assert( IsValid( titanSoul.soul.batteryContainer ), " need to find the repro for this" )
-	if ( !IsValid( titanSoul.soul.batteryContainer ) )
+	if ( !IsValid( batteryContainer ) )
 		return
 
 	batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up_idle" )  )
@@ -1440,8 +1448,7 @@ void function Execution_HideBattery( entity titan )
 		return
 	string titanType = GetSoulTitanSubClass( titanSoul )
 	entity batteryContainer = titanSoul.soul.batteryContainer
-	Assert( IsValid( titanSoul.soul.batteryContainer ), " need to find the repro for this" )
-	if ( !IsValid( titanSoul.soul.batteryContainer ) )
+	if ( !IsValid( batteryContainer ) )
 		return
 
 	batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_down_idle" )  )

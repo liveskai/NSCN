@@ -448,10 +448,15 @@ function Vortex_HandleElectricDamage( entity ent, entity attacker, damage, entit
 	if ( !IsValid( vortexWeapon ) || !IsValid( vortexSphere ) )
 		return damage
 
+	if ( !IsValid( attacker ) )
+		return damage
+
 	// vortex FOV check
 	//printt( "sphere FOV:", vortexSphere.kv.bullet_fov )
 	local sphereFOV = vortexSphere.kv.bullet_fov.tointeger()
 	entity attackerWeapon = attacker.GetActiveWeapon()
+	if ( !IsValid( attackerWeapon ) )
+		return damage
 	int attachIdx = attackerWeapon.LookupAttachment( "muzzle_flash" )
 	vector beamOrg = attackerWeapon.GetAttachmentOrigin( attachIdx )
 	vector firingDir = beamOrg - vortexSphere.GetOrigin()
@@ -585,16 +590,21 @@ bool function TryVortexAbsorb( entity vortexSphere, entity attacker, vector orig
 	VortexDrainedByImpact( vortexWeapon, weapon, projectile, damageType )
 	Vortex_NotifyAttackerDidDamage( expect entity( impactData.attacker ), owner, impactData.origin )
 
-	if ( impactData.refireBehavior == VORTEX_REFIRE_ABSORB )
+	if ( impactData.refireBehavior == VORTEX_REFIRE_ABSORB || vortexWeapon.GetWeaponClassName() == "mp_titanweapon_heat_shield" )
+	{
+		#if SERVER && MP
+			CombatLog_OnIntercept( owner, attacker, damageSourceID, weaponName, "absorb", origin )
+		#endif
 		return true
-
-	if ( vortexWeapon.GetWeaponClassName() == "mp_titanweapon_heat_shield" )
-		return true
+	}
 
 	if ( !Vortex_ScriptCanHandleImpactEvent( impactData ) )
 		return false
 
 	Vortex_StoreImpactEvent( vortexWeapon, impactData )
+	#if SERVER && MP
+		CombatLog_OnIntercept( owner, attacker, damageSourceID, weaponName, reflect ? "reflect" : "vortex_store", origin )
+	#endif
 
 	VortexImpact_PlayAbsorbedFX( vortexWeapon, impactData )
 
@@ -1555,7 +1565,6 @@ function VortexSphereDrainHealthForDamage( entity vortexSphere, damage )
 	vortexSphere.Signal( "Script_OnDamaged", result )
 
 	int currentHealth = vortexSphere.GetHealth()
-	Assert( damage >= 0 )
 	// JFS to fix phone home bug; we never hit the assert above locally...
 	damage = max( damage, 0 )
 	vortexSphere.SetHealth( currentHealth - damage )
@@ -1633,7 +1642,6 @@ bool function CodeCallback_OnVortexHitBullet( entity weapon, entity vortexSphere
 		entity weapon = DamageInfo_GetWeapon( damageInfo )
 		float damage = ceil( DamageInfo_GetDamage( damageInfo ) )
 
-		Assert( damage >= 0, "Bug 159851 - Damage should be greater than or equal to 0.")
 		damage = max( 0.0, damage )
 
 		if ( IsValid( weapon ) )
@@ -1644,6 +1652,17 @@ bool function CodeCallback_OnVortexHitBullet( entity weapon, entity vortexSphere
 			//JFS - Arc Round bug fix for Monarch. Projectiles vortex callback doesn't even have damageInfo, so the shield modifier here doesn't exist in VortexSphereDrainHealthForDamage like it should.
 			ShieldDamageModifier damageModifier = GetShieldDamageModifier( damageInfo )
 			damage *= damageModifier.damageScale
+			#if SERVER && MP
+				if ( CombatLog_IsEnabled() )
+				{
+					string bulletWep = IsValid( weapon ) ? weapon.GetWeaponClassName() : ""
+					int bulletSrcId = DamageInfo_GetDamageSourceIdentifier( damageInfo )
+					vector bulletPos = DamageInfo_GetDamagePosition( damageInfo )
+					entity bulletAttacker = DamageInfo_GetAttacker( damageInfo )
+					CombatLog_OnIntercept( vortexSphere.GetOwner(), bulletAttacker, bulletSrcId, bulletWep, "wall_bullet", bulletPos )
+					CombatLog_OnBarrierDamage( vortexSphere, bulletAttacker, damage, bulletWep, bulletSrcId, bulletPos, "barrier_bullet" )
+				}
+			#endif
 			VortexSphereDrainHealthForDamage( vortexSphere, damage )
 		}
 
@@ -1799,6 +1818,15 @@ bool function CodeCallback_OnVortexHitProjectile( entity weapon, entity vortexSp
 
 		if ( takesDamage )
 		{
+			#if SERVER && MP
+				if ( CombatLog_IsEnabled() )
+				{
+					string projWep = projectile.ProjectileGetWeaponClassName()
+					int projSrcId = projectile.ProjectileGetDamageSourceID()
+					CombatLog_OnIntercept( vortexSphere.GetOwner(), attacker, projSrcId, projWep, "wall_projectile", contactPos )
+					CombatLog_OnBarrierDamage( vortexSphere, attacker, damage, projWep, projSrcId, contactPos, "barrier_projectile" )
+				}
+			#endif
 			VortexSphereDrainHealthForDamage( vortexSphere, damage )
 			if ( IsValid( attacker ) && attacker.IsPlayer() )
 				attacker.NotifyDidDamage( vortexSphere, 0, contactPos, 0, damage, DF_NO_HITBEEP, 0, null, 0 )
@@ -1828,7 +1856,13 @@ bool function CodeCallback_OnVortexHitProjectile( entity weapon, entity vortexSp
 			case eDamageSourceId.mp_weapon_grenade_emp:
 
 				if ( StatusEffect_Get( vortexSphere, eStatusEffect.destroyed_by_emp ) )
+				{
+					#if SERVER && MP
+						if ( CombatLog_IsEnabled() )
+							CombatLog_OnBarrierDamage( vortexSphere, attacker, float( vortexSphere.GetHealth() ), projectile.ProjectileGetWeaponClassName(), damageSourceID, contactPos, "barrier_emp" )
+					#endif
 					VortexSphereDrainHealthForDamage( vortexSphere, vortexSphere.GetHealth() )
+				}
 				break
 
 			case eDamageSourceId.mp_titanability_sonar_pulse:

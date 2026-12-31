@@ -123,7 +123,13 @@ void function UpdateFullTimeAmountAfterAdditionDone( float previousAdditionTime 
 void function UpdateCurrentTimeAmount( float overrideTime = -1 )
 {
 	if ( overrideTime == -1 )
-		file.currentTimeAmount = GetLocalClientPlayer().GetPlayerNetTime( "killRaceTime" )
+	{
+		entity localPlayer = GetLocalClientPlayer()
+		if ( !IsValid( localPlayer ) )
+			return
+
+		file.currentTimeAmount = localPlayer.GetPlayerNetTime( "killRaceTime" )
+	}
 	else	
 		file.currentTimeAmount = overrideTime
 	
@@ -146,6 +152,10 @@ void function UpdateCurrentTimeAmount( float overrideTime = -1 )
 
 void function ServerCallback_FlagSpawnIncoming( float x, float y, float z , float spawnTime )
 {
+	entity localPlayer = GetLocalClientPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
+
 	print( "flagspawn: < " + x + ", " + y + ", " + z + " > in " + ( spawnTime - Time() ) + " seconds" )
 	
 	AnnouncementData announcement = Announcement_Create( Localize( "#KR_FLAG_INCOMING", spawnTime.tostring() ) )
@@ -155,13 +165,13 @@ void function ServerCallback_FlagSpawnIncoming( float x, float y, float z , floa
 	Announcement_SetPriority( announcement, 200 )
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalClientPlayer(), announcement )
+	AnnouncementFromClass( localPlayer, announcement )
 	
 	RuiSetFloat3( file.flagRui, "pos", < x, y, z > )
 	RuiSetBool( file.flagRui, "isVisible", true )
 	
 	file.flagIncomingRui = RuiCreate( $"ui/titanfall_timer.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, 0 )
-	RuiTrackFloat3( file.flagIncomingRui, "playerPos", GetLocalClientPlayer(), RUI_TRACK_ABSORIGIN_FOLLOW )
+	RuiTrackFloat3( file.flagIncomingRui, "playerPos", localPlayer, RUI_TRACK_ABSORIGIN_FOLLOW )
 	RuiSetFloat3( file.flagIncomingRui, "pos", < x, y, z > + < 0, 0, 48 > )
 	RuiSetGameTime( file.flagIncomingRui, "impactTime", spawnTime )
 }
@@ -169,15 +179,20 @@ void function ServerCallback_FlagSpawnIncoming( float x, float y, float z , floa
 void function ServerCallback_NewKillRacer( int playerHandle, float endTime )
 {
 	entity player = GetEntityFromEncodedEHandle( playerHandle )
+	entity localPlayer = GetLocalClientPlayer()
+	if ( !IsValid( player ) || !IsValid( localPlayer ) )
+		return
 	
 	string announcementMessage = Localize( "#KR_NEW_RACER", player.GetPlayerName() )
 	string announcementSubMessage
-	if ( player == GetLocalClientPlayer() )
+	if ( player == localPlayer )
 	{
 		file.isCurrentlyInRace = true
 		thread LerpTimeDuringRace( endTime )
 		
-		StartParticleEffectOnEntity( player.GetCockpit(), GetParticleSystemIndex( $"P_MFD" ), FX_PATTACH_ABSORIGIN_FOLLOW, -1 )
+		entity cockpit = player.GetCockpit()
+		if ( IsValid( cockpit ) )
+			StartParticleEffectOnEntity( cockpit, GetParticleSystemIndex( $"P_MFD" ), FX_PATTACH_ABSORIGIN_FOLLOW, -1 )
 		EmitSoundOnEntity( player, "UI_InGame_MarkedForDeath_PlayerMarked"  )
 		HideEventNotification()
 		
@@ -198,12 +213,17 @@ void function ServerCallback_NewKillRacer( int playerHandle, float endTime )
 	Announcement_SetPriority( announcement, 200 )
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalClientPlayer(), announcement )
+	AnnouncementFromClass( localPlayer, announcement )
 }
 
 void function LerpTimeDuringRace( float endTime )
 {
-	GetLocalClientPlayer().EndSignal( "OnDeath" )
+	entity localPlayer = GetLocalClientPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
+
+	localPlayer.EndSignal( "OnDeath" )
+	localPlayer.EndSignal( "OnDestroy" )
 
 	OnThreadEnd( function() : ()
 	{
@@ -221,14 +241,22 @@ void function LerpTimeDuringRace( float endTime )
 
 void function ServerCallback_EndKillrace( int playerHandle, int score )
 {
+	RuiSetBool( file.killRacerRui, "isVisible", false )
+
 	entity player = GetEntityFromEncodedEHandle( playerHandle )
+	entity localViewPlayer = GetLocalViewPlayer()
+	if ( !IsValid( player ) || !IsValid( localViewPlayer ) )
+		return
 	
 	vector colour = < 0, 0, 1 >
 	string announcementMessage = Localize( "#KR_ENEMY_KILLRACE_OVER", player.GetPlayerName() )
 	string announcementSubMessage
-	if ( player == GetLocalClientPlayer() )
+	entity localClientPlayer = GetLocalClientPlayer()
+	if ( player == localClientPlayer )
 	{
-		StartParticleEffectOnEntity( GetLocalClientPlayer().GetCockpit(), GetParticleSystemIndex( $"P_MFD_unmark" ), FX_PATTACH_ABSORIGIN_FOLLOW, -1 )
+		entity cockpit = localClientPlayer.GetCockpit()
+		if ( IsValid( cockpit ) )
+			StartParticleEffectOnEntity( cockpit, GetParticleSystemIndex( $"P_MFD_unmark" ), FX_PATTACH_ABSORIGIN_FOLLOW, -1 )
 		colour = < 1, 0, 0 >
 		announcementMessage = "#KR_YOUR_KILLRACE_OVER"
 		announcementSubMessage = Localize( "#KR_YOUR_KILLRACE_SCORE", score )
@@ -241,7 +269,5 @@ void function ServerCallback_EndKillrace( int playerHandle, int score )
 	Announcement_SetPriority( announcement, 200 )
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalViewPlayer(), announcement )
-	
-	RuiSetBool( file.killRacerRui, "isVisible", false )
+	AnnouncementFromClass( localViewPlayer, announcement )
 }

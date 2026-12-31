@@ -3,16 +3,21 @@ global function SvLoadoutsMP_Init
 
 global function SetLoadoutGracePeriodEnabled
 global function SetWeaponDropsEnabled
+global function SetAllowLoadoutChangeFunc
+global function LoadoutsMP_HasOverrideAllowChangeLoadout
 
 global function AddCallback_OnTryGetTitanLoadout
 global function GetTitanLoadoutForPlayer
 
-global struct sTryGetTitanLoadoutCallbackReturn
-{
-	bool wasChanged = false
-	bool runMoreCallbacks = true
-	TitanLoadoutDef& loadout
-}
+const array<int> LOADOUT_GRACE_CANCEL_BUTTONS =
+[
+	IN_ATTACK,
+	IN_OFFHAND0,
+	IN_OFFHAND1,
+	IN_OFFHAND2,
+	IN_OFFHAND3,
+	IN_MELEE
+]
 
 typedef TryGetTitanLoadoutCallbackType sTryGetTitanLoadoutCallbackReturn functionref( entity player, TitanLoadoutDef loadout, bool wasChanged )
 
@@ -22,6 +27,7 @@ struct {
 	array< TryGetTitanLoadoutCallbackType > onTryGetTitanLoadoutCallbacks
 	
 	array<entity> dirtyLoadouts
+	bool functionref( entity ) allowChangeLoadoutFunc = null
 } file
 
 void function SvLoadoutsMP_Init()
@@ -31,8 +37,14 @@ void function SvLoadoutsMP_Init()
 	// most of these are fairly insecure right now, could break pdata if called maliciously, need fixing eventually
 	RegisterSignal( "EndUpdateCachedLoadouts" )
 	RegisterSignal( "GracePeriodDone" ) // temp to get weapons\_weapon_utility.nut:2271 to behave
+	RegisterSignal( "LoadoutGracePeriodRestart" )
+	RegisterSignal( "GiveLoadoutWhenIntroOver" )
 	
 	AddCallback_OnClientConnected( LoadoutsMPInitPlayer )
+	AddCallback_OnPlayerRespawned( LoadoutsMP_OnPlayerRespawned )
+	AddDamageByCallback( "player", LoadoutsMP_OnPlayerDealtDamage )
+	AddCallback_OnPlayerKilled( LoadoutsMP_OnEntityKilled )
+	AddCallback_OnNPCKilled( LoadoutsMP_OnEntityKilled )
 	
 	AddClientCommandCallback( "RequestPilotLoadout", ClientCommandCallback_RequestPilotLoadout )
 	AddClientCommandCallback( "RequestTitanLoadout", ClientCommandCallback_RequestTitanLoadout )
@@ -56,6 +68,19 @@ void function SvLoadoutsMP_Init()
 void function SetLoadoutGracePeriodEnabled( bool enabled )
 {
 	file.loadoutGracePeriodEnabled = enabled
+}
+
+void function SetAllowLoadoutChangeFunc( bool functionref( entity ) func )
+{
+	file.allowChangeLoadoutFunc = func
+}
+
+bool function LoadoutsMP_HasOverrideAllowChangeLoadout( entity player )
+{
+	if ( !IsValid( player ) )
+		return false
+
+	return player.p.usingLoadoutCrate || ( file.allowChangeLoadoutFunc != null && file.allowChangeLoadoutFunc( player ) )
 }
 
 void function SetWeaponDropsEnabled( bool enabled )
@@ -116,11 +141,23 @@ bool function ClientCommandCallback_RequestPilotLoadout( entity player, array<st
 {
 	if ( args.len() != 1 )
 		return true
+
+	int index
+	try
+	{
+		index = args[0].tointeger()
+	}
+	catch ( ex )
+	{
+		return true
+	}
+
+	if ( !IsValidPilotLoadoutIndex( index ) )
+		return true
 	
 	print( player + " RequestPilotLoadout " + args[0] )
 			
-	// insecure, could be used to set invalid spawnloadout index potentially
-	SetPersistentSpawnLoadoutIndex( player, "pilot", args[0].tointeger() )
+	SetPersistentSpawnLoadoutIndex( player, "pilot", index )
 	
 	SetPlayerLoadoutDirty( player )
 	
@@ -132,10 +169,22 @@ bool function ClientCommandCallback_RequestTitanLoadout( entity player, array<st
 	if ( args.len() != 1 )
 		return true
 
-	print( player + " RequestTitanLoadoutLoadout " + args[0] )
+	int index
+	try
+	{
+		index = args[0].tointeger()
+	}
+	catch ( ex )
+	{
+		return true
+	}
+
+	if ( !IsValidTitanLoadoutIndex( index ) )
+		return true
+
+	print( player + " RequestTitanLoadout " + args[0] )
 	
-	// insecure, could be used to set invalid spawnloadout index potentially
-	SetPersistentSpawnLoadoutIndex( player, "titan", args[0].tointeger() )
+	SetPersistentSpawnLoadoutIndex( player, "titan", index )
 	
 	if ( !IsLobby() )
 		EarnMeterMP_SetTitanLoadout( player )
@@ -158,13 +207,23 @@ bool function ClientCommandCallback_SetPersistentLoadoutValue( entity player, ar
 	
 	val = strip( val ) // remove any tailing whitespace
 
+	int loadoutIndex
+	try
+	{
+		loadoutIndex = args[1].tointeger()
+	}
+	catch ( ex )
+	{
+		return true
+	}
+
 	print( player + " SetPersistentLoadoutValue " + args[0] + " " + args[1] + " " + args[2] + " " + val )
 	
 	// VERY temp and insecure
-	SetPersistentLoadoutValue( player, args[0], args[1].tointeger(), args[2], val )
+	SetPersistentLoadoutValue( player, args[0], loadoutIndex, args[2], val )
 	
 	print( args[ 0 ] )
-	if ( args[0] == "pilot" )
+	if ( args[0] == "pilot" && loadoutIndex == GetPersistentSpawnLoadoutIndex( player, "pilot" ) )
 		SetPlayerLoadoutDirty( player ) 
 	
 	UnlockAchievement( player, achievements.CUSTOMIZE_LOADOUT )
@@ -180,7 +239,15 @@ bool function ClientCommandCallback_SwapSecondaryAndWeapon3PersistentLoadoutData
 	print( "SwapSecondaryAndWeapon3PersistentLoadoutData " + args[0] )
 	
 	// get loadout
-	int index = args[0].tointeger()
+	int index
+	try
+	{
+		index = args[0].tointeger()
+	}
+	catch ( ex )
+	{
+		return true
+	}
 	
 	if ( !IsValidPilotLoadoutIndex(index) )
 		return false
@@ -204,7 +271,8 @@ bool function ClientCommandCallback_SwapSecondaryAndWeapon3PersistentLoadoutData
 	SetPlayerPersistentVarWithoutValidation( player, "pilot", index, "weapon3SkinIndex", loadout.secondarySkinIndex.tostring() )
 	SetPlayerPersistentVarWithoutValidation( player, "pilot", index, "weapon3CamoIndex", loadout.secondaryCamoIndex.tostring() )
 		
-	SetPlayerLoadoutDirty( player )
+	if ( index == GetPersistentSpawnLoadoutIndex( player, "pilot" ) )
+		SetPlayerLoadoutDirty( player )
 	
 	return true
 }
@@ -227,6 +295,9 @@ bool function ClientCommandCallback_SetBurnCardPersistenceSlot( entity player, a
 // lobby clientcommands
 bool function ClientCommandCallback_SetCallsignIcon( entity player, array<string> args )
 {
+	if ( args.len() != 1 )
+		return true
+
 	print( player + " SetCallsignIcon " + args[0] )
 
 	if ( IsRefValidAndOfType( args[0], eItemTypes.CALLSIGN_ICON ) )
@@ -239,6 +310,9 @@ bool function ClientCommandCallback_SetCallsignIcon( entity player, array<string
 
 bool function ClientCommandCallback_SetCallsignCard( entity player, array<string> args )
 {
+	if ( args.len() != 1 )
+		return true
+
 	print( player + " SetCallsignIcon " + args[0] )
 
 	if ( IsRefValidAndOfType( args[0], eItemTypes.CALLING_CARD ) )
@@ -251,6 +325,9 @@ bool function ClientCommandCallback_SetCallsignCard( entity player, array<string
 
 bool function ClientCommandCallback_SetFactionChoicePersistenceSlot( entity player, array<string> args )
 {
+	if ( args.len() != 1 )
+		return true
+
 	print( player + " SetFactionChoicePersistenceSlot " + args[0] )
 
 	if ( IsRefValidAndOfType( args[0], eItemTypes.FACTION ) )
@@ -282,6 +359,164 @@ void function SetPlayerLoadoutDirty( entity player )
 		player.s.loadoutDirty = true
 }
 
+void function EndPlayerLoadoutGracePeriod( entity player )
+{
+	if ( IsValid( player ) && player.IsPlayer() && "inGracePeriod" in player.s && player.s.inGracePeriod )
+	{
+		player.s.inGracePeriod = false
+		player.Signal( "GracePeriodDone" )
+	}
+}
+
+void function RemoveGracePeriodInputCallbacks( entity player )
+{
+	foreach ( int button in LOADOUT_GRACE_CANCEL_BUTTONS )
+		RemoveButtonPressedPlayerInputCallback( player, button, EndPlayerLoadoutGracePeriod )
+}
+
+void function LoadoutsMP_OnPlayerRespawned( entity player )
+{
+	if ( IsLobby() )
+		return
+
+	if ( !file.loadoutGracePeriodEnabled )
+	{
+		EndPlayerLoadoutGracePeriod( player )
+		return
+	}
+
+	thread MonitorPlayerLoadoutGracePeriod( player )
+}
+
+void function LoadoutsMP_OnPlayerDealtDamage( entity victim, var damageInfo )
+{
+	entity attacker = DamageInfo_GetAttacker( damageInfo )
+	if ( IsValid( attacker ) && attacker.IsPlayer() )
+		EndPlayerLoadoutGracePeriod( attacker )
+}
+
+void function LoadoutsMP_OnEntityKilled( entity victim, entity attacker, var damageInfo )
+{
+	if ( IsValid( attacker ) && attacker.IsPlayer() )
+		EndPlayerLoadoutGracePeriod( attacker )
+}
+
+void function MonitorPlayerLoadoutPrimaryAttack( entity player )
+{
+	player.EndSignal( "LoadoutGracePeriodRestart" )
+	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "GracePeriodDone" )
+
+	player.WaitSignal( "OnPrimaryAttack" )
+	EndPlayerLoadoutGracePeriod( player )
+}
+
+void function MonitorPlayerLoadoutGracePeriod( entity player )
+{
+	player.Signal( "LoadoutGracePeriodRestart" )
+	player.EndSignal( "LoadoutGracePeriodRestart" )
+	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "GracePeriodDone" )
+
+	player.s.graceStartTime <- -1.0
+
+	while ( GetGameState() < eGameState.Playing || player.GetParent() != null || HasCinematicFlag( player, CE_FLAG_INTRO ) || HasCinematicFlag( player, CE_FLAG_CLASSIC_MP_SPAWNING ) || HasCinematicFlag( player, CE_FLAG_WAVE_SPAWNING ) )
+		WaitFrame()
+
+	if ( !file.loadoutGracePeriodEnabled || !player.s.inGracePeriod )
+		return
+
+	if ( player.IsTitan() )
+	{
+		EndPlayerLoadoutGracePeriod( player )
+		return
+	}
+
+	float groundWaitDeadline = Time() + 4.0
+	while ( !player.IsOnGround() && Time() < groundWaitDeadline )
+	{
+		if ( !file.loadoutGracePeriodEnabled || !player.s.inGracePeriod )
+			return
+
+		if ( player.IsTitan() )
+		{
+			EndPlayerLoadoutGracePeriod( player )
+			return
+		}
+
+		WaitFrame()
+	}
+
+	float graceStartTime = Time()
+	player.s.graceStartTime <- graceStartTime
+	vector spawnOrigin = player.GetOrigin()
+	float maxGrapplePower = player.GetSuitGrapplePower()
+
+	thread MonitorPlayerLoadoutPrimaryAttack( player )
+
+	RemoveGracePeriodInputCallbacks( player )
+	foreach ( int button in LOADOUT_GRACE_CANCEL_BUTTONS )
+		AddButtonPressedPlayerInputCallback( player, button, EndPlayerLoadoutGracePeriod )
+
+	OnThreadEnd(
+		function() : ( player )
+		{
+			if ( IsValid( player ) )
+				RemoveGracePeriodInputCallbacks( player )
+		}
+	)
+
+	while ( Time() - graceStartTime <= CLASS_CHANGE_GRACE_PERIOD )
+	{
+		if ( !file.loadoutGracePeriodEnabled || !player.s.inGracePeriod )
+			return
+
+		if ( player.IsTitan()
+			|| Distance2DSqr( player.GetOrigin(), spawnOrigin ) > 4096.0
+			|| DistanceSqr( player.GetOrigin(), spawnOrigin ) > 9216.0
+			|| player.IsWallRunning()
+			|| player.IsPhaseShifted()
+			|| IsCloaked( player ) )
+		{
+			EndPlayerLoadoutGracePeriod( player )
+			return
+		}
+
+		entity ordnance = player.GetOffhandWeapon( OFFHAND_ORDNANCE )
+		if ( IsValid( ordnance ) && ordnance.GetWeaponPrimaryClipCountMax() > 0 && ordnance.GetWeaponPrimaryClipCount() < ordnance.GetWeaponPrimaryClipCountMax() )
+		{
+			EndPlayerLoadoutGracePeriod( player )
+			return
+		}
+
+		entity tactical = player.GetOffhandWeapon( OFFHAND_SPECIAL )
+		if ( IsValid( tactical ) )
+		{
+			if ( tactical.GetWeaponPrimaryClipCountMax() > 0 && tactical.GetWeaponPrimaryClipCount() < tactical.GetWeaponPrimaryClipCountMax() )
+			{
+				EndPlayerLoadoutGracePeriod( player )
+				return
+			}
+
+			float currentGrapplePower = player.GetSuitGrapplePower()
+			if ( currentGrapplePower > maxGrapplePower )
+				maxGrapplePower = currentGrapplePower
+
+			if ( tactical.GetWeaponClassName() == "mp_ability_grapple" && currentGrapplePower < maxGrapplePower - 0.5 )
+			{
+				EndPlayerLoadoutGracePeriod( player )
+				return
+			}
+		}
+
+		wait 0.1
+	}
+
+	EndPlayerLoadoutGracePeriod( player )
+}
+
 void function TryGivePilotLoadoutForGracePeriod( entity player )
 {
 	if ( !IsLobby() && IsAlive( player ) && player.s.loadoutDirty && !player.IsTitan() && !player.ContextAction_IsActive() )
@@ -290,12 +525,18 @@ void function TryGivePilotLoadoutForGracePeriod( entity player )
 	
 		// for intros
 		float respawnTimeReal
-		if ( GetGameState() == eGameState.Playing && Time() - expect float( GetServerVar( "gameStateChangeTime" ) ) <= CLASS_CHANGE_GRACE_PERIOD )
+		if ( "graceStartTime" in player.s && expect float( player.s.graceStartTime ) > 0.0 )
+			respawnTimeReal = expect float( player.s.graceStartTime )
+		else if ( "graceStartTime" in player.s && expect float( player.s.graceStartTime ) < 0.0 )
+			respawnTimeReal = Time()
+		else if ( GetGameState() == eGameState.Playing && Time() - expect float( GetServerVar( "gameStateChangeTime" ) ) <= CLASS_CHANGE_GRACE_PERIOD )
 			respawnTimeReal = expect float( GetServerVar( "gameStateChangeTime" ) )
 		else
 			respawnTimeReal = expect float( player.s.respawnTime )
+
+		bool allowOverride = LoadoutsMP_HasOverrideAllowChangeLoadout( player )
 		
-		if ( ( ( Time() - respawnTimeReal <= CLASS_CHANGE_GRACE_PERIOD || GetGameState() < eGameState.Playing ) && file.loadoutGracePeriodEnabled ) || player.p.usingLoadoutCrate )
+		if ( allowOverride || ( file.loadoutGracePeriodEnabled && ( GetGameState() < eGameState.Playing || ( player.s.inGracePeriod && Time() - respawnTimeReal <= CLASS_CHANGE_GRACE_PERIOD ) ) ) )
 		{
 			if ( !Loadouts_CanGivePilotLoadout( player ) && player.GetParent() != null && ( HasCinematicFlag( player, CE_FLAG_INTRO ) || HasCinematicFlag( player, CE_FLAG_CLASSIC_MP_SPAWNING ) || HasCinematicFlag( player, CE_FLAG_WAVE_SPAWNING ) ) )
 				thread GiveLoadoutWhenIntroOver( player )
@@ -305,17 +546,20 @@ void function TryGivePilotLoadoutForGracePeriod( entity player )
 			player.p.usingLoadoutCrate = false
 		}
 		else
-			SendHudMessage( player, "#LOADOUT_CHANGE_NEXT_BOTH", -1, 0.4, 255, 255, 255, 255, 0.15, 3.0, 0.5 ) // like 90% sure this is innacurate lol
+			SendHudMessage( player, "#LOADOUT_CHANGE_NEXT_PILOT", -1, 0.4, 255, 255, 255, 255, 0.15, 3.0, 0.5 )
 	}
 }
 
 void function GiveLoadoutWhenIntroOver( entity player )
 {
+	player.Signal( "GiveLoadoutWhenIntroOver" )
+	player.EndSignal( "GiveLoadoutWhenIntroOver" )
 	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "OnDeath" )
 	
 	while ( player.GetParent() != null && ( HasCinematicFlag( player, CE_FLAG_INTRO ) || HasCinematicFlag( player, CE_FLAG_CLASSIC_MP_SPAWNING ) || HasCinematicFlag( player, CE_FLAG_WAVE_SPAWNING ) ) )
 		WaitFrame()
 	
-	Loadouts_TryGivePilotLoadout( player )
-}	
+	if ( LoadoutsMP_HasOverrideAllowChangeLoadout( player ) || ( file.loadoutGracePeriodEnabled && PlayerIsInGracePeriod( player ) ) )
+		Loadouts_TryGivePilotLoadout( player )
+}

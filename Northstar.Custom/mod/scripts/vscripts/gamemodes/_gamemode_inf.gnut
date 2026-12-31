@@ -144,7 +144,12 @@ void function RespawnInfected( entity player )
 
 void function GiveAirAccel(entity player)
 {
+	if ( !IsValid( player ) )
+		return
+	player.EndSignal( "OnDestroy" )
 	WaitFrame()
+	if ( !IsValid( player ) )
+		return
 	if (GetCurrentPlaylistVarInt( "custom_air_accel_pilot", int( player.GetPlayerSettingsField( "airAcceleration" ) ) ) < 2500)
 		player.kv.airAcceleration = 2500 // prevents sh_custom_air_accel from not giving infected air acceleration.
 	else

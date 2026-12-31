@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>NorthstarCN Overlay</title>
+  <link rel="stylesheet" href="file:///ui/overlay.css">
+</head>
+<body>
+  <div id="overlay-root">
+    <!-- 5 corner stacking lanes matching OverlayLayout::Corner (0..4) -->
+    <div id="corner-0" class="corner-lane corner-tl">
+      <div class="slot-notices"></div>
+      <div class="slot-netgraph"></div>
+      <div class="slot-ime"></div>
+    </div>
+    <div id="corner-1" class="corner-lane corner-tr">
+      <div id="pageload" class="pageload hidden">
+        <div class="pageload-row"><span class="pageload-label"></span><b class="pageload-pct"></b></div>
+        <div class="pageload-track"><div class="pageload-fill"></div></div>
+      </div>
+      <div class="slot-notices"></div>
+      <div class="slot-netgraph"></div>
+      <div class="slot-ime"></div>
+    </div>
+    <div id="corner-2" class="corner-lane corner-bl">
+      <div class="slot-notices"></div>
+      <div class="slot-netgraph"></div>
+      <div class="slot-ime"></div>
+    </div>
+    <div id="corner-3" class="corner-lane corner-br">
+      <div class="slot-notices"></div>
+      <div class="slot-netgraph"></div>
+      <div class="slot-ime"></div>
+    </div>
+    <div id="corner-4" class="corner-lane corner-tc">
+      <div class="slot-notices"></div>
+      <div class="slot-netgraph"></div>
+      <div class="slot-ime"></div>
+    </div>
+
+    <!-- Compact GOTV Demo Spectator HUD -->
+    <div id="demo-hud" class="demo-hud hidden"></div>
+
+    <!-- Caret / focus-box anchored IME popup -->
+    <div id="ime-floating" class="ime-floating hidden"></div>
+  </div>
+  <script src="file:///ui/overlay.js"></script>
+</body>
+</html>

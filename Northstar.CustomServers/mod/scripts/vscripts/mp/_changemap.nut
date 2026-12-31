@@ -23,6 +23,11 @@ void function CodeCallback_MatchIsOver()
 		SetUIVar( level, "putPlayerInMatchmakingAfterDelay", false )
 	
 #if MP
+	foreach ( entity player in GetPlayerArray() )
+	{
+		if ( IsValid( player ) )
+			Stats_SaveAllStats( player )
+	}
 	AddCreditsForXPGained()
 	PopulatePostgameData()
 #endif
@@ -96,26 +101,35 @@ void function PopulatePostgameData()
 	foreach ( entity player in GetPlayerArray() )
 	{
 		int teams = GetCurrentPlaylistVarInt( "max_teams", 2 )
-		bool standardTeams = teams != 2
+		int maxPlayers = GetCurrentPlaylistVarInt( "max_players", 12 )
+		int maxTeamSize = teams > 0 ? maxint( 1, maxPlayers / teams ) : maxPlayers
+		bool standardTeams = teams == 2
 		
 		int enumModeIndex = 0
 		int enumMapIndex = 0
 		
 		try
 		{
-			enumModeIndex = PersistenceGetEnumIndexForItemName( "gamemodes", GAMETYPE )
+			enumModeIndex = PersistenceGetEnumIndexForItemName( "gameModes", GAMETYPE )
+		}
+		catch( modeEx ) {}
+
+		try
+		{
 			enumMapIndex = PersistenceGetEnumIndexForItemName( "maps", GetMapName() )
-		}	
-		catch( ex ) {}
+		}
+		catch( mapEx ) {}
+
+		player.SetPersistentVar( "lastPlaylist", GetCurrentPlaylistName() )
 	
 		player.SetPersistentVar( "postGameData.myTeam", player.GetTeam() )
 		player.SetPersistentVar( "postGameData.myXuid", player.GetUID() )
 		player.SetPersistentVar( "postGameData.gameMode", enumModeIndex )
 		player.SetPersistentVar( "postGameData.map", enumMapIndex )
 		player.SetPersistentVar( "postGameData.teams", standardTeams )
-		player.SetPersistentVar( "postGameData.maxTeamSize", teams )
-		player.SetPersistentVar( "postGameData.privateMatch", true )
-		player.SetPersistentVar( "postGameData.ranked", true )
+		player.SetPersistentVar( "postGameData.maxTeamSize", maxTeamSize )
+		player.SetPersistentVar( "postGameData.privateMatch", IsPrivateMatch() )
+		player.SetPersistentVar( "postGameData.ranked", NSIsMatchmakingServer() )
 		player.SetPersistentVar( "postGameData.hadMatchLossProtection", false )
 		
 		player.SetPersistentVar( "isFDPostGameScoreboardValid", GAMETYPE == FD )
@@ -133,13 +147,13 @@ void function PopulatePostgameData()
 				player.SetPersistentVar( "postGameData.factionMCOR", GetEnemyFaction( player ) )
 			}
 			
-			player.SetPersistentVar( "postGameData.scoreMCOR", GameRules_GetTeamScore( TEAM_MILITIA ) )
-			player.SetPersistentVar( "postGameData.scoreIMC", GameRules_GetTeamScore( TEAM_IMC ) )
+			player.SetPersistentVar( "postGameData.scoreMCOR", IsRoundBased() ? GameRules_GetTeamScore2( TEAM_MILITIA ) : GameRules_GetTeamScore( TEAM_MILITIA ) )
+			player.SetPersistentVar( "postGameData.scoreIMC", IsRoundBased() ? GameRules_GetTeamScore2( TEAM_IMC ) : GameRules_GetTeamScore( TEAM_IMC ) )
 		}
 		else
 		{
 			player.SetPersistentVar( "postGameData.factionMCOR", GetFactionChoice( player ) )
-			player.SetPersistentVar( "postGameData.scoreMCOR", GameRules_GetTeamScore( player.GetTeam() ) )
+			player.SetPersistentVar( "postGameData.scoreMCOR", IsRoundBased() ? GameRules_GetTeamScore2( player.GetTeam() ) : GameRules_GetTeamScore( player.GetTeam() ) )
 		}
 		
 		array<entity> otherPlayers = GetPlayerArray()
@@ -154,6 +168,12 @@ void function PopulatePostgameData()
 			
 			for ( int j = 0; j < scoreTypes.len(); j++ )
 				player.SetPersistentVar( "postGameData.players[" + i + "].scores[" + j + "]", otherPlayers[ i ].GetPlayerGameStat( scoreTypes[ j ] ) )
+		}
+		for ( int i = otherPlayers.len(); i < persistenceArrayCount; i++ )
+		{
+			player.SetPersistentVar( "postGameData.players[" + i + "].team", 0 )
+			player.SetPersistentVar( "postGameData.players[" + i + "].name", "" )
+			player.SetPersistentVar( "postGameData.players[" + i + "].xuid", "" )
 		}
 		
 		player.SetPersistentVar( "isPostGameScoreboardValid", true )

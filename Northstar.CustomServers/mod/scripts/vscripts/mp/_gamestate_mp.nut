@@ -7,6 +7,7 @@ global function WaittillGameStateOrHigher
 global function AddCallback_OnRoundEndCleanup
 
 global function SetShouldUsePickLoadoutScreen
+global function SetShouldSpectateInPickLoadoutScreen
 global function SetSwitchSidesBased
 global function SetSuddenDeathBased
 global function SetTimerBased
@@ -18,10 +19,15 @@ global function ShouldTryUseProjectileReplay
 global function SetWinner
 global function SetTimeoutWinnerDecisionFunc
 global function AddTeamScore
+global function AddTeamRoundScoreNoStateChange
 global function GetWinningTeamWithFFASupport
 
 global function GameState_GetTimeLimitOverride
+global function GameState_IsTimerBased
+global function GameState_IsSwitchSidesBased
+global function GameState_HasSwitchedSides
 global function IsRoundBasedGameOver
+global function SpectatePlayerDuringPickLoadout
 global function ShouldRunEvac
 global function GiveTitanToPlayer
 global function GetTimeLimit_ForGameMode
@@ -29,6 +35,7 @@ global function GetTimeLimit_ForGameMode
 struct {
 	// used for togglable parts of gamestate
 	bool usePickLoadoutScreen
+	bool spectateInPickLoadoutScreen = false
 	bool switchSidesBased
 	bool suddenDeathBased
 	bool timerBased = true
@@ -191,6 +198,25 @@ void function AddTeamScore( int team, int amount )
 		SetGameState( eGameState.SwitchingSides )
 }
 
+void function AddTeamRoundScoreNoStateChange( int team, int amount = 1 )
+{
+	int scoreLimit = GameMode_GetScoreLimit( GAMETYPE )
+	int score = GameRules_GetTeamScore( team )
+
+	if ( IsRoundBased() )
+	{
+		scoreLimit = GameMode_GetRoundScoreLimit( GAMETYPE )
+		score = GameRules_GetTeamScore2( team )
+	}
+
+	int newScore = score + amount
+	if ( newScore > scoreLimit && !GameScore_AllowPointsOverLimit() )
+		newScore = scoreLimit
+
+	GameRules_SetTeamScore( team, newScore )
+	GameRules_SetTeamScore2( team, newScore )
+}
+
 void function SetWinner( int team, string winningReason = "", string losingReason = "" )
 {
 	SetServerVar( "winningTeam", team )
@@ -225,38 +251,7 @@ void function SetWinner( int team, string winningReason = "", string losingReaso
 		{
 			SetGameState( eGameState.WinnerDetermined )
 			ScoreEvent_MatchComplete( team )
-
-			array<entity> players = GetPlayerArray()
-			int functionref( entity, entity ) compareFunc = GameMode_GetScoreCompareFunc( GAMETYPE )
-			if ( compareFunc != null )
-			{
-				players.sort( compareFunc )
-				int playerCount = players.len()
-				int currentPlace = 1
-				for ( int i = 0; i < 3; i++ )
-				{
-					if ( i >= playerCount )
-						continue
-
-					if ( i > 0 && compareFunc( players[i - 1], players[i] ) != 0 )
-						currentPlace += 1
-
-					switch( currentPlace )
-					{
-						case 1:
-							UpdatePlayerStat( players[i], "game_stats", "mvp" )
-							UpdatePlayerStat( players[i], "game_stats", "mvp_total" )
-							UpdatePlayerStat( players[i], "game_stats", "top3OnTeam" )
-							break
-						case 2:
-							UpdatePlayerStat( players[i], "game_stats", "top3OnTeam" )
-							break
-						case 3:
-							UpdatePlayerStat( players[i], "game_stats", "top3OnTeam" )
-							break
-					}
-				}
-			}
+			// MVP and Top-3 stats are recorded once per match inside mp/_stats.nut::RecordMatchEndStats().
 		}
 	}
 }
@@ -279,6 +274,16 @@ void function AddCallback_OnRoundEndCleanup( void functionref() callback )
 void function SetShouldUsePickLoadoutScreen( bool shouldUse )
 {
 	file.usePickLoadoutScreen = shouldUse
+}
+
+void function SetShouldSpectateInPickLoadoutScreen( bool shouldSpec )
+{
+	file.spectateInPickLoadoutScreen = shouldSpec
+}
+
+bool function SpectatePlayerDuringPickLoadout()
+{
+	return ( file.usePickLoadoutScreen && file.spectateInPickLoadoutScreen )
 }
 
 void function SetSwitchSidesBased( bool switchSides )
@@ -581,7 +586,7 @@ void function GameStateEnter_WinnerDetermined_Threaded()
 			announcementSubstr = player.GetTeam() == winningTeam ? file.announceRoundWinnerWinningSubstr : file.announceRoundWinnerLosingSubstr
 
 		if ( IsRoundBased() )
-			Remote_CallFunction_NonReplay( player, "ServerCallback_AnnounceRoundWinner", winningTeam, announcementSubstr, ROUND_WINNING_KILL_REPLAY_SCREEN_FADE_TIME, GameRules_GetTeamScore2( TEAM_MILITIA ), GameRules_GetTeamScore2( TEAM_IMC ) )
+			Remote_CallFunction_NonReplay( player, "ServerCallback_AnnounceRoundWinner", winningTeam, announcementSubstr, ROUND_WINNING_KILL_REPLAY_SCREEN_FADE_TIME, GameRules_GetTeamScore2( TEAM_IMC ), GameRules_GetTeamScore2( TEAM_MILITIA ) )
 		else
 			Remote_CallFunction_NonReplay( player, "ServerCallback_AnnounceWinner", winningTeam, announcementSubstr, ROUND_WINNING_KILL_REPLAY_SCREEN_FADE_TIME )
 
@@ -655,6 +660,8 @@ void function GameStateEnter_WinnerDetermined_Threaded()
 
 		if ( highestScore >= roundScoreLimit )
 		{
+			ScoreEvent_MatchComplete( winningTeam )
+			RegisterChallenges_OnMatchEnd()
 			if ( ClassicMP_ShouldRunEpilogue() )
 			{
 				ClassicMP_SetupEpilogue()
@@ -699,7 +706,8 @@ void function PlayerWatchesRoundWinningKillReplay( entity player, float replayLe
 	{
 		player.SetKillReplayDelay( Time() - replayLength, THIRD_PERSON_KILL_REPLAY_ALWAYS )
 		player.SetKillReplayInflictorEHandle( file.roundWinningKillReplayInflictorEHandle )
-		player.SetKillReplayVictim( file.roundWinningKillReplayVictim )
+		if ( IsValid( file.roundWinningKillReplayVictim ) )
+			player.SetKillReplayVictim( file.roundWinningKillReplayVictim )
 		player.SetViewIndex( attacker.GetIndexForEntity() )
 		player.SetIsReplayRoundWinning( true )
 	}
@@ -802,11 +810,15 @@ void function PlayerWatchesSwitchingSidesKillReplay( entity player, bool doRepla
 		// delay seems weird for switchingsides? ends literally the frame the flag is collected
 
 		entity attacker = file.roundWinningKillReplayAttacker
-		player.SetKillReplayDelay( Time() - replayLength, THIRD_PERSON_KILL_REPLAY_ALWAYS )
-		player.SetKillReplayInflictorEHandle( file.roundWinningKillReplayInflictorEHandle )
-		player.SetKillReplayVictim( file.roundWinningKillReplayVictim )
-		player.SetViewIndex( attacker.GetIndexForEntity() )
-		player.SetIsReplayRoundWinning( true )
+		if ( IsValid( attacker ) )
+		{
+			player.SetKillReplayDelay( Time() - replayLength, THIRD_PERSON_KILL_REPLAY_ALWAYS )
+			player.SetKillReplayInflictorEHandle( file.roundWinningKillReplayInflictorEHandle )
+			if ( IsValid( file.roundWinningKillReplayVictim ) )
+				player.SetKillReplayVictim( file.roundWinningKillReplayVictim )
+			player.SetViewIndex( attacker.GetIndexForEntity() )
+			player.SetIsReplayRoundWinning( true )
+		}
 
 		if ( replayLength >= SWITCHING_SIDES_DELAY - 0.5 ) // only do fade if close to full length replay
 		{
@@ -1078,19 +1090,30 @@ void function CleanUpEntitiesForRoundEnd()
 {
 	// this function should clean up any and all entities that need to be removed between rounds, ideally at a point where it isn't noticable to players
 	SetPlayerDeathsHidden( true ) // hide death sounds and such so people won't notice they're dying
+	bool isFD = GameRules_GetGameMode() == FD
 
 	foreach ( entity player in GetPlayerArray() )
 	{
 		ClearTitanAvailable( player )
 		PROTO_CleanupTrackedProjectiles( player )
 		player.SetPlayerNetInt( "batteryCount", 0 )
+		if ( isFD )
+		{
+			player.ClearInvulnerable()
+			player.SetNoTarget( false )
+			player.ClearParent()
+		}
 		if ( IsAlive( player ) )
 			player.Die( svGlobal.worldspawn, svGlobal.worldspawn, { damageSourceId = eDamageSourceId.round_end } )
 	}
 
+	ClearAllTitanAndRespawnAvailable()
+
 	foreach ( entity npc in GetNPCArray() )
 	{
 		if ( !IsValid( npc ) || !IsAlive( npc ) )
+			continue
+		if ( isFD && ( npc.e.fd_roundDeployed != -1 || npc.ai.buddhaMode ) ) // FD uses this var to preserve turrets/harvester across wave retries
 			continue
 		// kill rather than destroy, as destroying will cause issues with children which is an issue especially for dropships and titans
 		npc.Die( svGlobal.worldspawn, svGlobal.worldspawn, { damageSourceId = eDamageSourceId.round_end } )
@@ -1173,6 +1196,21 @@ float function GetTimeLimit_ForGameMode()
 
 	// default to 10 mins, because that seems reasonable
 	return GetCurrentPlaylistVarFloat( playlistString, 10 )
+}
+
+bool function GameState_IsTimerBased()
+{
+	return file.timerBased
+}
+
+bool function GameState_IsSwitchSidesBased()
+{
+	return file.switchSidesBased
+}
+
+bool function GameState_HasSwitchedSides()
+{
+	return file.hasSwitchedSides
 }
 
 void function DialoguePlayNormal()

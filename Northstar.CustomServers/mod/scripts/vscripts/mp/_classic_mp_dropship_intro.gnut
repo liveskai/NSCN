@@ -45,6 +45,7 @@ struct {
 
 void function ClassicMP_DefaultDropshipIntro_Setup()
 {
+	RegisterSignal( "DropshipIntroEnd" )
 	AddCallback_OnClientConnected( DropshipIntro_OnClientConnected )	
 	AddCallback_GameStateEnter( eGameState.Prematch, OnPrematchStart )
 }
@@ -140,12 +141,21 @@ void function SpawnPlayerIntoDropship( entity player )
 		player.Die() // kill them so we don't have any issues respawning them later
 	
 	player.s.dropshipIntroIsJumping <- false
+	player.s.dropshipIntroVelocity <- < 0, 0, 0 >
 	OnThreadEnd( function() : ( player )
 	{	
 		if ( IsValid( player ) )
 		{
+			player.Signal( "DropshipIntroEnd" )
 			player.ClearParent()
 			ClearPlayerAnimViewEntity( player )
+			
+			// the animation leaves the player without any velocity, so they would hang in the air before falling
+			if ( player.s.dropshipIntroIsJumping )
+			{
+				player.Anim_Stop() // still finishing up, it would reset the velocity again
+				player.SetVelocity( expect vector( player.s.dropshipIntroVelocity ) )
+			}
 			
 			if ( !player.s.dropshipIntroIsJumping )
 			{
@@ -222,10 +232,47 @@ void function SpawnPlayerIntoDropship( entity player )
 	// idk unsure how to use that, all i know is getsequenceduration > the length it actually should be
 	
 	thread FirstPersonSequence( jumpSequence, player, playerDropship.dropship )
+	thread TrackDropshipJumpVelocity( player )
 	WaittillAnimDone( player ) // somehow this is better than just waiting for the blocking FirstPersonSequence call?
 	
 	player.s.dropshipIntroIsJumping <- true
 	thread PlayerJumpsFromDropship( player )
+}
+
+// how fast the jump animation moves the player through the world
+void function TrackDropshipJumpVelocity( entity player )
+{
+	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "DropshipIntroEnd" )
+
+	// Skip the first frame so late-joiners whose jumpSequence.setInitialTime teleports them into
+	// a mid-jump pose don't differentiate the initial snap into a huge teleport velocity.
+	WaitFrame()
+	if ( !IsValid( player.GetParent() ) )
+		return
+
+	vector lastOrigin = player.GetOrigin()
+	float lastTime = Time()
+	while ( true )
+	{
+		WaitFrame()
+		if ( !IsValid( player.GetParent() ) )
+			return
+
+		float now = Time()
+		float dt = now - lastTime
+		if ( dt <= 0.0 )
+			continue
+
+		vector vel = ( player.GetOrigin() - lastOrigin ) / dt
+		float speed = Length( vel )
+		if ( speed > 1000.0 )
+			vel = Normalize( vel ) * 1000.0
+		player.s.dropshipIntroVelocity = vel
+		lastOrigin = player.GetOrigin()
+		lastTime = now
+	}
 }
 
 void function PlayerJumpsFromDropship( entity player )

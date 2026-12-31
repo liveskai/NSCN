@@ -1,5 +1,10 @@
 global function MenuCallbacks_Init
 
+struct
+{
+	array<entity> leavingPlayers
+} file
+
 void function MenuCallbacks_Init()
 {
 	AddClientCommandCallback( "LeaveMatch", ClientCommandCallback_LeaveMatch )
@@ -41,13 +46,36 @@ void function WritePersistenceAndLeaveForLocalPlayerOnly( entity player )
 
 void function WritePersistenceAndLeave( entity player )
 {
+	if ( !IsValid( player ) || file.leavingPlayers.contains( player ) )
+		return
+
+	file.leavingPlayers.append( player )
 	player.EndSignal( "OnDestroy" )
 
+	OnThreadEnd(
+		function() : ( player )
+		{
+			file.leavingPlayers.fastremovebyvalue( player )
+		}
+	)
+
+	// Flush any buffered combat/match stats into pdata before the final save.
+#if MP
+	Stats_SaveAllStats( player )
+#endif
 	// write player persistence before we leave, since leaving player might load local lobby before server writes persistence, so they won't get newest
 	// not super essential, but a nice qol thing
 	NSEarlyWritePlayerPersistenceForLeave( player )
-	while ( NSIsWritingPlayerPersistence() )
+	float deadline = Time() + 5.0
+	while ( NSIsWritingPlayerPersistence() && Time() < deadline )
 		WaitFrame()
+
+	if ( !IsValid( player ) )
+		return
+
+	// Clear any active kill replay so the leave command is not delayed or dropped on older servers.
+	if ( player.IsWatchingKillReplay() )
+		player.ClearReplayDelay()
 
 	// this is a custom concommand which can be called on clients, it causes them to leave and doesn't have issues if they're host
 	ClientCommand( player, "ns_start_reauth_and_leave_to_lobby" )
@@ -64,9 +92,9 @@ bool function ClientCommandCallback_GenUp( entity player, array<string> args )
 		// ensure client updates properly
 		player.GenChanged()
 		player.XPChanged()
-	}
 
-	RegenPersistentLoadouts(player)
+		RegenPersistentLoadouts( player )
+	}
 	
 	return true
 }

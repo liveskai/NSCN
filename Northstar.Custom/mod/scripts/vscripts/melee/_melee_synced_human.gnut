@@ -206,7 +206,7 @@ void function MeleeThread_PilotVsEnemy_Attacker( SyncedMelee action, entity atta
 				}
 			}
 
-			if ( !IsAlive( attacker ) )
+			if ( IsValid( attacker ) && !IsAlive( attacker ) )
 				attacker.Anim_Stop()
 		}
 	)
@@ -436,6 +436,9 @@ void function IncrementStatForPilotExecutionWhileCloaked( entity attacker, entit
 	if ( IsAlive( target ) )
 		return
 
+	if ( !IsValid( target ) )
+		return
+
 	if ( !target.IsPlayer() )
 		return
 
@@ -537,11 +540,13 @@ void function MarkForDeath( entity target )
 	target.e.markedForExecutionDeath = true //This will kill off the player even if the execution animation is interruped from this point forward
 
 	target.EndSignal( "OnDeath" )
+	target.EndSignal( "OnDestroy" )
 
 	OnThreadEnd(
 	function() : ( target )
 		{
-			target.e.markedForExecutionDeath = false
+			if ( IsValid( target ) )
+				target.e.markedForExecutionDeath = false
 		}
 	)
 

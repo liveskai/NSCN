@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>NorthstarCN Ultralight Interactive GameUI Demo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden; background: transparent;
+      font-family: "Source Han Sans CJK SC", "NSCN Sans", "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: #f1f5f9; user-select: none;
+    }
+    .panel {
+      position: fixed;
+      bottom: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 560px;
+      background: rgba(10, 15, 24, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-top: 2px solid #38bdf8;
+      border-radius: 10px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.62);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .title-group { display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 11px; font-weight: 700; letter-spacing: 1.2px;
+      color: #7dd3fc; background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 3px 8px; border-radius: 4px;
+    }
+    .badge.server {
+      color: #fcd34d; background: rgba(251, 191, 36, 0.16);
+      border-color: rgba(251, 191, 36, 0.4);
+    }
+    .title { font-size: 15px; font-weight: 700; letter-spacing: 0.4px; }
+    .close-btn {
+      background: rgba(239, 68, 68, 0.18);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .close-btn:hover { background: rgba(239, 68, 68, 0.34); color: #fff; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    input[type="text"] {
+      flex: 1;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 6px;
+      padding: 8px 11px;
+      color: #f8fafc;
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      user-select: text;
+      cursor: text;
+    }
+    input[type="text"]:focus {
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
+    }
+    .btn {
+      background: rgba(56, 189, 248, 0.18);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      color: #e0f2fe;
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { background: rgba(56, 189, 248, 0.32); }
+    .btn.secondary {
+      background: rgba(148, 163, 184, 0.14);
+      border-color: rgba(148, 163, 184, 0.35);
+      color: #cbd5e1;
+    }
+    .btn.secondary:hover { background: rgba(148, 163, 184, 0.25); }
+    .log {
+      background: rgba(2, 6, 23, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #94a3b8;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+    .log-entry { color: #e2e8f0; }
+    .hint { font-size: 11px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <div class="header">
+      <div class="title-group">
+        <span id="badge" class="badge">ULTRALIGHT GAME UI</span>
+        <span class="title">Interactive Bridge Showcase</span>
+      </div>
+      <button id="btnClose" class="close-btn" type="button">Close</button>
+    </div>
+
+    <div class="row">
+      <input id="msgInput" type="text" placeholder="Type text or CJK IME here, then click Ping Squirrel...">
+      <button id="btnPing" class="btn" type="button">Ping Squirrel</button>
+    </div>
+
+    <div class="row">
+      <button id="btnModeInteractive" class="btn secondary" type="button">Mode: Interactive (1)</button>
+      <button id="btnModeCursor" class="btn secondary" type="button">Mode: CursorOnly (2)</button>
+      <button id="btnModeNone" class="btn secondary" type="button">Release Input (0)</button>
+    </div>
+
+    <div id="log" class="log">Ready. Run <code>ns_ui_load gameui/demo.html 1</code> for interactive input.</div>
+    <div class="hint">Press ESC at any time to release input capture back to Titanfall 2.</div>
+  </div>
+
+  <script>
+    (function () {
+      const logEl = document.getElementById('log');
+      const inputEl = document.getElementById('msgInput');
+      const badgeEl = document.getElementById('badge');
+      let seq = 0;
+
+      if (window.nscn && window.nscn.isServerUi) {
+        badgeEl.textContent = 'SERVER SANDBOX UI';
+        badgeEl.classList.add('server');
+      }
+
+      function appendLog(line) {
+        const div = document.createElement('div');
+        div.className = 'log-entry';
+        div.textContent = '[' + (++seq) + '] ' + line;
+        if (logEl.childNodes.length === 1 && logEl.firstChild.nodeType === Node.TEXT_NODE) {
+          logEl.textContent = '';
+        }
+        logEl.appendChild(div);
+        while (logEl.childNodes.length > 6) {
+          logEl.removeChild(logEl.firstChild);
+        }
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      document.getElementById('btnPing').addEventListener('click', function () {
+        const text = inputEl.value || 'hello from Ultralight';
+        if (window.nscn && typeof window.nscn.send === 'function') {
+          const ok = window.nscn.send('demo:ping', { text: text, ts: Date.now() });
+          appendLog('JS -> Squirrel demo:ping (' + (ok ? 'queued' : 'rejected') + '): ' + text);
+        } else {
+          appendLog('window.nscn bridge unavailable');
+        }
+      });
+
+      document.getElementById('btnModeInteractive').addEventListener('click', function () {
+        if (window.nscn) window.nscn.setInputMode(1);
+        appendLog('Input mode -> Interactive (1)');
+      });
+
+      document.getElementById('btnModeCursor').addEventListener('click', function () {
+        if (window.nscn) window.nscn.setInputMode(2);
+        appendLog('Input mode -> CursorOnly (2)');
+      });
+
+      document.getElementById('btnModeNone').addEventListener('click', function () {
+        if (window.nscn) window.nscn.setInputMode(0);
+        appendLog('Input mode -> None (0)');
+      });
+
+      document.getElementById('btnClose').addEventListener('click', function () {
+        if (window.nscn) window.nscn.close();
+      });
+
+      window.__nscnGameUiMessage = function (eventName, payloadJson) {
+        appendLog('Engine -> JS ' + String(eventName) + ': ' + String(payloadJson));
+      };
+    })();
+  </script>
+</body>
+</html>

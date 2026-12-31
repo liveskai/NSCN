@@ -1,0 +1,336 @@
+untyped
+
+global function ClCoopSpUtils_Init
+
+struct CoopTeammateIndicator
+{
+	var rui = null
+	bool lastIsTitan = false
+	bool lastVisible = false
+}
+
+struct
+{
+	bool pageOpen = false
+	bool cutsceneSkipActive = false
+	bool cutsceneSkipping = false
+	float lastSkipPressTime = -10.0
+	var skipPromptRui = null
+	table<entity, CoopTeammateIndicator> teammateIndicators
+} file
+
+void function ClCoopSpUtils_Init()
+{
+	RegisterSignal( "CoopSuppressCutsceneFx" )
+	AddServerToClientStringCommandCallback( "coop_back_to_lobby", OnServerCommand_CoopBackToLobby )
+	AddServerToClientStringCommandCallback( "coop_page_open", OnServerCommand_CoopPageOpen )
+	AddServerToClientStringCommandCallback( "coop_cutscene_skip", OnServerCommand_CoopCutsceneSkip )
+	AddServerToClientStringCommandCallback( "coop_cutscene_clear_fx", OnServerCommand_CoopCutsceneClearFx )
+
+	if ( IsSPCoopMode() )
+	{
+		RegisterConCommandTriggeredCallback( "+jump", OnJump_CoopCutsceneSkip )
+		thread Coop_TeammateIndicatorThink()
+		Coop_RegisterPageNavigation()
+		thread Coop_ReportLanguage()
+	}
+
+	thread Coop_EnsureIngameChatVisible()
+}
+
+void function OnJump_CoopCutsceneSkip( entity player )
+{
+	if ( !file.cutsceneSkipActive || file.cutsceneSkipping )
+		return
+	if ( !IsValid( player ) )
+		return
+	if ( ( Time() - file.lastSkipPressTime ) < 0.25 )
+		return
+
+	file.lastSkipPressTime = Time()
+	player.ClientCommand( "CoopSkip" )
+}
+
+void function OnServerCommand_CoopCutsceneSkip( array<string> args )
+{
+	if ( args.len() < 5 )
+		return
+
+	bool active
+	bool myVoted
+	int voted
+	int total
+	bool skipping
+	try
+	{
+		active = args[ 0 ].tointeger() != 0
+		myVoted = args[ 1 ].tointeger() != 0
+		voted = args[ 2 ].tointeger()
+		total = args[ 3 ].tointeger()
+		skipping = args[ 4 ].tointeger() != 0
+	}
+	catch ( ex )
+	{
+		return
+	}
+
+	file.cutsceneSkipActive = active
+	file.cutsceneSkipping = skipping
+
+	if ( !active )
+	{
+		ClearSkipHint()
+		return
+	}
+
+	// Own the stock hint independently of the campaign tutorial's lifetime.
+	if ( file.skipPromptRui == null )
+	{
+		file.skipPromptRui = CreateFullscreenRui( $"ui/sp_onscreen_hint.rpak", RUI_SORT_SCREENFADE + 120 )
+		RuiSetResolutionToScreenSize( file.skipPromptRui )
+		RuiSetFloat( file.skipPromptRui, "duration", -1.0 )
+		RuiSetBool( file.skipPromptRui, "displayCentered", true )
+		RuiSetBool( file.skipPromptRui, "adsFade", false )
+	}
+	string token = skipping ? "#COOP_SKIPPING" : ( myVoted ? "#COOP_SKIP_CANCEL" : "#COOP_SKIP_VOTE" )
+	RuiSetString( file.skipPromptRui, "locStringGamepad", token )
+	RuiSetString( file.skipPromptRui, "stringArg1", string( voted ) )
+	RuiSetString( file.skipPromptRui, "stringArg2", string( total ) )
+}
+
+void function ClearSkipHint()
+{
+	if ( file.skipPromptRui != null )
+	{
+		RuiDestroyIfAlive( file.skipPromptRui )
+		file.skipPromptRui = null
+	}
+}
+
+void function OnServerCommand_CoopCutsceneClearFx( array<string> args )
+{
+	file.cutsceneSkipActive = false
+	file.cutsceneSkipping = false
+	ClearSkipHint()
+	thread Coop_SuppressCutsceneFxAfterSkip()
+}
+
+void function Coop_SuppressCutsceneFxAfterSkip()
+{
+	Signal( clGlobal.signalDummy, "CoopSuppressCutsceneFx" )
+	EndSignal( clGlobal.signalDummy, "CoopSuppressCutsceneFx" )
+
+	// Cancel lingering client-side cutscene blur/DOF/camera-shake timers (e.g. ServerCallback_WakingUpInEscapePod,
+	// ServerCallback_BlurCamera) until their scheduled duration expires, stopping early if a new cutscene starts.
+	float endTime = Time() + 35.0
+	while ( Time() < endTime )
+	{
+		if ( file.cutsceneSkipActive )
+			return
+
+		try { NSStopScreenShake() } catch ( shakeError ) {}
+		try
+		{
+			SetScreenBlur( 0.0, 0.0, EASING_LINEAR )
+			DoF_SetNearDepthToDefault()
+			DoF_SetFarDepthToDefault()
+		}
+		catch ( ex )
+		{
+		}
+
+		wait 0.1
+	}
+}
+
+void function Coop_EnsureIngameChatVisible()
+{
+	wait 0.5
+	if ( !IsSPCoopMode() )
+		return
+
+	try
+	{
+		var chat = HudElement( "IngameTextChat" )
+		if ( chat != null )
+			chat.Show()
+	}
+	catch ( ex )
+	{
+	}
+}
+
+void function Coop_DestroyTeammateIndicator( entity mate )
+{
+	if ( !( mate in file.teammateIndicators ) )
+		return
+
+	CoopTeammateIndicator ind = file.teammateIndicators[ mate ]
+	if ( ind.rui != null )
+		RuiDestroyIfAlive( ind.rui )
+	delete file.teammateIndicators[ mate ]
+}
+
+void function Coop_TeammateIndicatorThink()
+{
+	wait 0.5
+
+	while ( IsSPCoopMode() )
+	{
+		if ( clGlobal.topoFullScreen == null )
+		{
+			wait 0.2
+			continue
+		}
+
+		entity viewPlayer = GetLocalViewPlayer()
+		bool validViewer = IsValid( viewPlayer ) && IsAlive( viewPlayer )
+		bool allowIndicators = validViewer && GetConVarBool( "ns_coop_show_nametags" ) && !file.cutsceneSkipActive && GetMapName() != "sp_training"
+
+		if ( allowIndicators )
+		{
+			int ceFlags = viewPlayer.GetCinematicEventFlags()
+			if ( ( ceFlags & CE_FLAG_HIDE_MAIN_HUD ) != 0 )
+				allowIndicators = false
+		}
+
+		// Prune stale, dead, disconnected, or self entries
+		array<entity> toRemove = []
+		foreach ( entity mate, CoopTeammateIndicator ind in file.teammateIndicators )
+		{
+			if ( !IsValid( mate ) || !IsAlive( mate ) || ( validViewer && ( mate == viewPlayer || mate.GetTeam() != viewPlayer.GetTeam() ) ) )
+				toRemove.append( mate )
+		}
+		foreach ( entity stale in toRemove )
+			Coop_DestroyTeammateIndicator( stale )
+
+		if ( validViewer )
+		{
+			vector camPos = viewPlayer.CameraPosition()
+			vector camFwd = viewPlayer.GetViewVector()
+			int myTeam = viewPlayer.GetTeam()
+
+			foreach ( entity mate in GetPlayerArray() )
+			{
+				if ( !IsValid( mate ) || mate == viewPlayer || !IsAlive( mate ) || mate.GetTeam() != myTeam )
+					continue
+
+				bool isTitan = mate.IsTitan()
+
+				if ( !( mate in file.teammateIndicators ) )
+				{
+					CoopTeammateIndicator ind
+					ind.rui = RuiCreate( $"ui/overhead_icon_generic.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, 0 )
+					ind.lastIsTitan = isTitan
+					ind.lastVisible = false
+
+					RuiSetImage( ind.rui, "icon", isTitan ? $"rui/hud/common/overhead_icon_titan_arrow" : $"rui/hud/common/overhead_icon_pilot_arrow" )
+					RuiSetBool( ind.rui, "isVisible", false )
+					RuiSetBool( ind.rui, "pinToEdge", true )
+					RuiSetBool( ind.rui, "showClampArrow", false ) // its image is not loaded on campaign maps
+					RuiSetFloat2( ind.rui, "iconSize", isTitan ? <44, 44, 0> : <36, 36, 0> )
+					RuiTrackFloat3( ind.rui, "pos", mate, RUI_TRACK_OVERHEAD_FOLLOW )
+
+					file.teammateIndicators[ mate ] <- ind
+				}
+
+				CoopTeammateIndicator ind = file.teammateIndicators[ mate ]
+				if ( ind.lastIsTitan != isTitan )
+				{
+					ind.lastIsTitan = isTitan
+					RuiSetImage( ind.rui, "icon", isTitan ? $"rui/hud/common/overhead_icon_titan_arrow" : $"rui/hud/common/overhead_icon_pilot_arrow" )
+					RuiSetFloat2( ind.rui, "iconSize", isTitan ? <44, 44, 0> : <36, 36, 0> )
+				}
+
+				bool showEdgeArrow = false
+				if ( allowIndicators )
+				{
+					float zOff = isTitan ? 160.0 : 64.0
+					vector matePos = mate.GetOrigin() + <0, 0, zOff>
+					float dist = Distance( camPos, matePos )
+					if ( dist >= 48.0 )
+					{
+						vector dir = Normalize( matePos - camPos )
+						float dot = DotProduct( camFwd, dir )
+						// Only show edge-pinned arrow when teammate is off-screen / near screen edge;
+						// native ui/targetinfo_pilot / ui/targetinfo_titan renders their blue nametag on-screen.
+						if ( dot < 0.65 )
+							showEdgeArrow = true
+					}
+				}
+
+				if ( ind.lastVisible != showEdgeArrow )
+				{
+					ind.lastVisible = showEdgeArrow
+					RuiSetBool( ind.rui, "isVisible", showEdgeArrow )
+				}
+			}
+		}
+		else
+		{
+			foreach ( entity mate, CoopTeammateIndicator ind in file.teammateIndicators )
+			{
+				if ( ind.lastVisible )
+				{
+					ind.lastVisible = false
+					RuiSetBool( ind.rui, "isVisible", false )
+				}
+			}
+		}
+
+		wait 0.1
+	}
+}
+
+void function OnServerCommand_CoopBackToLobby( array<string> args )
+{
+	entity player = GetLocalClientPlayer()
+	if ( IsValid( player ) )
+	{
+		player.ClientCommand( "ns_start_reauth_and_leave_to_lobby" )
+	}
+}
+
+// Server-sent pages only get the mouse and keyboard, so controller presses go through the server.
+void function Coop_RegisterPageNavigation()
+{
+	RegisterButtonPressedCallback( BUTTON_DPAD_UP, void function( entity player ) { Coop_SendPageKey( "up" ) } )
+	RegisterButtonPressedCallback( BUTTON_DPAD_DOWN, void function( entity player ) { Coop_SendPageKey( "down" ) } )
+	RegisterButtonPressedCallback( BUTTON_DPAD_LEFT, void function( entity player ) { Coop_SendPageKey( "left" ) } )
+	RegisterButtonPressedCallback( BUTTON_DPAD_RIGHT, void function( entity player ) { Coop_SendPageKey( "right" ) } )
+	RegisterButtonPressedCallback( BUTTON_A, void function( entity player ) { Coop_SendPageKey( "ok" ) } )
+	RegisterButtonPressedCallback( BUTTON_B, void function( entity player ) { Coop_SendPageKey( "back" ) } )
+}
+
+void function Coop_SendPageKey( string key )
+{
+	entity player = GetLocalClientPlayer()
+	if ( file.pageOpen && IsValid( player ) )
+		player.ClientCommand( "CoopUiNav " + key )
+}
+
+void function OnServerCommand_CoopPageOpen( array<string> args )
+{
+	file.pageOpen = args.len() > 0 && args[ 0 ] == "1"
+}
+
+string function SanitizeCoopLang( string raw )
+{
+	if ( raw == "" )
+		return "english"
+	string allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+	for ( int i = 0; i < raw.len(); i++ )
+	{
+		if ( allowed.find( raw.slice( i, i + 1 ) ) == null )
+			return "english"
+	}
+	return raw
+}
+
+void function Coop_ReportLanguage()
+{
+	wait 1.0
+	entity player = GetLocalClientPlayer()
+	if ( IsValid( player ) )
+		player.ClientCommand( "CoopUiLang " + SanitizeCoopLang( Localize( "#COOP_UI_LANG" ) ) )
+}

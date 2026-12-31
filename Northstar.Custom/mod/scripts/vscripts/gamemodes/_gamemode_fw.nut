@@ -402,7 +402,6 @@ void function HandleFWPlayerKilledScoreEvent( entity victim, entity attacker )
 
 	string scoreEvent = ""
 	int secondaryScore = 0
-	entity attackerHarvester = FW_GetTeamHarvesterProp( attackerTeam )
 
 	if( FW_IsPlayerInEnemyTerritory( victim ) ) // victim is in enemy territory
 	{
@@ -1188,6 +1187,8 @@ Point function FW_ReCalculateTitanReplacementPoint( Point basePoint, entity play
 
 	// if not close enough to base, re-calculate
 	array<entity> fortWarPoints = FW_GetTitanSpawnPointsForTeam( team )
+	if ( fortWarPoints.len() == 0 )
+		return basePoint
 	entity validPoint = GetClosest( fortWarPoints, basePoint.origin )
 	basePoint.origin = validPoint.GetOrigin()
 	return basePoint
@@ -1225,6 +1226,8 @@ array<entity> function FW_GetTitanSpawnPointsForTeam( int team )
 	array<entity> validSpawnPoints
 	// find team's harvester
 	entity teamHarvester = FW_GetTeamHarvesterProp( team )
+	if ( !IsValid( teamHarvester ) )
+		return validSpawnPoints
 
 	array<entity> allPoints
 	// same as _replacement_titans_drop.gnut does
@@ -1469,9 +1472,9 @@ void function OnMegaTurretDamaged( entity turret, var damageInfo )
 
 	if( turret.GetShieldHealth() - damageAmount <= 0 && scriptType != damageTypes.rodeoBatteryRemoval ) // this shot breaks shield
 	{
-		if ( !attacker.IsTitan() && !IsSuperSpectre( attacker ) )
+		if ( !IsValid( attacker ) || ( !attacker.IsTitan() && !IsSuperSpectre( attacker ) ) )
 		{
-			if( attacker.IsPlayer() && attacker.GetTeam() != turret.GetTeam() ) // good to have
+			if( IsValid( attacker ) && attacker.IsPlayer() && attacker.GetTeam() != turret.GetTeam() ) // good to have
 			{
 				// avoid notifications overrides itself
 				if( attacker.s.lastTurretNotifyTime + TURRET_NOTIFICATION_DEBOUNCE < Time() )
@@ -1738,7 +1741,7 @@ entity function FW_GetTeamHarvesterProp( int team )
 	else if( team == TEAM_MILITIA )
 		return fw_harvesterMlt.harvester
 
-	unreachable // crash the game
+	return null
 }
 
 void function FW_createHarvester()
@@ -1893,7 +1896,7 @@ void function OnHarvesterDamaged( entity harvester, var damageInfo )
 }
 void function OnHarvesterPostDamaged( entity harvester, var damageInfo )
 {
-	if ( !IsValid( harvester ) )
+	if ( !IsValid( harvester ) || harvester.GetHealth() <= 0 )
 		return
 
 	int friendlyTeam = harvester.GetTeam()
@@ -1913,7 +1916,7 @@ void function OnHarvesterPostDamaged( entity harvester, var damageInfo )
 		return
 	
 	// prevent player from sniping the harvester cross-map
-	if ( attacker.IsPlayer() && !FW_IsPlayerInEnemyTerritory( attacker ) )
+	if ( IsValid( attacker ) && attacker.IsPlayer() && !FW_IsPlayerInEnemyTerritory( attacker ) )
 	{
 		Remote_CallFunction_NonReplay( attacker , "ServerCallback_FW_NotifyNeedsEnterEnemyArea" )
 		DamageInfo_SetDamage( damageInfo, 0 )
@@ -1930,7 +1933,7 @@ void function OnHarvesterPostDamaged( entity harvester, var damageInfo )
 
 	damageAmount = DamageInfo_GetDamage( damageInfo ) // get damageAmount again after all damage adjustments
 
-	if ( !attacker.IsTitan() )
+	if ( IsValid( attacker ) && !attacker.IsTitan() )
 	{
 		if( attacker.IsPlayer() )
 			Remote_CallFunction_NonReplay( attacker , "ServerCallback_FW_NotifyTitanRequired" )
@@ -1972,14 +1975,15 @@ void function OnHarvesterPostDamaged( entity harvester, var damageInfo )
 	{
 		EmitSoundAtPosition(TEAM_UNASSIGNED,harvesterstruct.harvester.GetOrigin(),"coop_generator_destroyed")
 		newHealth = 0
-		harvesterstruct.rings.Destroy()
+		if ( IsValid( harvesterstruct.rings ) )
+			harvesterstruct.rings.Destroy()
 		harvesterstruct.harvester.Dissolve( ENTITY_DISSOLVE_CORE, Vector( 0, 0, 0 ), 500 )
 	}
 
 	harvester.SetHealth( newHealth )
 	harvesterstruct.havesterWasDamaged = true
 
-	if ( attacker.IsPlayer() )
+	if ( IsValid( attacker ) && attacker.IsPlayer() )
 	{
         // dialogue for enemy attackers
         if( !harvesterstruct.harvesterShieldDown )
@@ -2223,7 +2227,8 @@ void function SetTitanObjective( entity player, entity titan )
 
 void function SetPilotObjective( entity player, entity titan )
 {
-	if( titan.GetTitanSoul().IsEjecting() ) // this time titan is ejecting
+	entity soul = IsValid( titan ) ? titan.GetTitanSoul() : null
+	if( IsValid( soul ) && soul.IsEjecting() ) // this time titan is ejecting
 	{
 		SetObjective( player, EARN_TITAN_TEXT_INDEX )
 		player.s.notifiedTitanfall = false
@@ -2341,8 +2346,11 @@ function FW_UseBattery( batteryPortvar, playervar ) //actually void function( en
     {
         // get turrets alive, for adding scores
         string teamTurretCount = GetTeamAliveTurretCount_ReturnString( playerTeam )
-        foreach( entity friendly in GetPlayerArrayOfTeam( playerTeam ) )
-            AddPlayerScore( friendly, "FortWarTeamTurretControlBonus_" + teamTurretCount, friendly )
+        if ( teamTurretCount != "" )
+        {
+            foreach( entity friendly in GetPlayerArrayOfTeam( playerTeam ) )
+                AddPlayerScore( friendly, "FortWarTeamTurretControlBonus_" + teamTurretCount, friendly )
+        }
 
         PlayFactionDialogueToTeam( "fortwar_turretShieldedByFriendlyPilot", playerTeam )
     }

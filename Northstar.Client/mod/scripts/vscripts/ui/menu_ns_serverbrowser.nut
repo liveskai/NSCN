@@ -157,7 +157,7 @@ void function UpdatePrivateMatchModesAndMaps()
 		filterArguments.filterMaps.append( map )
 
 		string localized = GetMapDisplayName( map )
-		Hud_DialogList_AddListItem( Hud_GetChild( file.menu, "SwtBtnSelectMap" ) , localized, string( enum_ + 1 ) )
+		Hud_DialogList_AddListItem( Hud_GetChild( file.menu, "SwtBtnSelectMap" ) , localized, string( filterArguments.filterMaps.len() - 1 ) )
 	}
 
 	array<string> realModes = [ "private_match" ]
@@ -170,7 +170,7 @@ void function UpdatePrivateMatchModesAndMaps()
 			continue
 
 		filterArguments.filterGamemodes.append( localized )
-		Hud_DialogList_AddListItem( Hud_GetChild( file.menu, "SwtBtnSelectGamemode" ) , localized, string( enum_ + 1 ) )
+		Hud_DialogList_AddListItem( Hud_GetChild( file.menu, "SwtBtnSelectGamemode" ) , localized, string( filterArguments.filterGamemodes.len() - 1 ) )
 	}
 }
 
@@ -207,6 +207,7 @@ void function InitServerBrowserMenu()
 	{
 		AddButtonEventHandler( button, UIE_CLICK, OnServerButtonClicked )
 		AddButtonEventHandler( button, UIE_GET_FOCUS, OnServerButtonFocused )
+		AddButtonEventHandler( button, UIE_LOSE_FOCUS, OnServerButtonLostFocus )
 		Hud_SetWidth( button , width )
 	}
 
@@ -305,8 +306,11 @@ void function SliderBarUpdate()
 	float maxHeight = 562.0  * ( GetScreenSize()[1] / 1080.0 )
 	float maxYPos = minYPos - ( maxHeight - Hud_GetHeight( sliderPanel ) )
 	float useableSpace = ( maxHeight - Hud_GetHeight( sliderPanel ) )
-
-	float jump = minYPos - ( useableSpace / ( float( file.filteredServers.len() ) ) )
+	if ( useableSpace <= 0.0 )
+	{
+		FlushMouseDeltaBuffer()
+		return
+	}
 
 	// got local from official respaw scripts, without untyped throws an error
 	local pos =	Hud_GetPos( sliderButton )[1]
@@ -333,7 +337,7 @@ void function UpdateListSliderHeight( float servers )
 	float maxHeight = 562.0 * ( GetScreenSize()[1] / 1080.0 )
 	float minHeight = 80.0 * ( GetScreenSize()[1] / 1080.0 )
 
-	float height = maxHeight * ( BUTTONS_PER_PAGE / servers )
+	float height = servers > 0.0 ? ( maxHeight * ( BUTTONS_PER_PAGE / servers ) ) : maxHeight
 
 	if ( height > maxHeight ) height = maxHeight
 	if ( height < minHeight ) height = minHeight
@@ -353,7 +357,9 @@ void function UpdateListSliderPosition( int servers )
 	float minYPos = -40.0 * ( GetScreenSize()[1] / 1080.0 )
 	float useableSpace = (562.0 * ( GetScreenSize()[1] / 1080.0 ) - Hud_GetHeight( sliderPanel ) )
 
-	float jump = minYPos - ( useableSpace / ( float( servers ) - BUTTONS_PER_PAGE ) * file.scrollOffset )
+	float jump = minYPos
+	if ( float( servers ) > float( BUTTONS_PER_PAGE ) && useableSpace > 0.0 )
+		jump = minYPos - ( useableSpace / ( float( servers ) - BUTTONS_PER_PAGE ) * file.scrollOffset )
 
 	if ( jump > minYPos ) jump = minYPos
 
@@ -446,8 +452,7 @@ void function OnCloseServerBrowserMenu()
 
 void function OnServerBrowserMenuOpened()
 {
-	Hud_SetText( Hud_GetChild( file.menu, "InGamePlayerLabel" ), Localize( "#INGAME_PLAYERS", "0" ) )
-	Hud_SetText( Hud_GetChild( file.menu, "TotalServerLabel" ),  Localize( "#TOTAL_SERVERS", "0" ) )
+	SetServerListCounts( 0, 0 )
 	UpdatePrivateMatchModesAndMaps()
 	Hud_SetText( Hud_GetChild( file.menu, "Title" ), "#MENU_TITLE_SERVER_BROWSER" )
 	UI_SetPresentationType( ePresentationType.KNOWLEDGEBASE_MAIN )
@@ -532,7 +537,7 @@ void function OnHitDummyBottom( var button )
 	if ( file.scrollOffset + BUTTONS_PER_PAGE > file.filteredServers.len() )
 	{
 		// was at bottom already
-		file.scrollOffset = file.filteredServers.len() - BUTTONS_PER_PAGE
+		file.scrollOffset = maxint( 0, file.filteredServers.len() - BUTTONS_PER_PAGE )
 		Hud_SetFocused( Hud_GetChild( file.menu, "BtnServerSearch" ) )
 		HideServerInfo()
 	}
@@ -671,8 +676,21 @@ void function FilterAndUpdateList( var n )
 {
 	filterArguments.searchTerm = Hud_GetUTF8Text( Hud_GetChild( file.menu, "BtnServerSearch" ) )
 	if ( filterArguments.searchTerm == "" ) filterArguments.useSearch = false else filterArguments.useSearch = true
-	filterArguments.filterMap = filterArguments.filterMaps[ GetConVarInt( "filter_map" ) ]
-	filterArguments.filterGamemode = filterArguments.filterGamemodes[ GetConVarInt( "filter_gamemode" ) ]
+	int mapIdx = GetConVarInt( "filter_map" )
+	if ( mapIdx < 0 || mapIdx >= filterArguments.filterMaps.len() )
+	{
+		mapIdx = 0
+		SetConVarInt( "filter_map", 0 )
+	}
+	filterArguments.filterMap = filterArguments.filterMaps.len() > 0 ? filterArguments.filterMaps[ mapIdx ] : "SWITCH_ANY"
+
+	int modeIdx = GetConVarInt( "filter_gamemode" )
+	if ( modeIdx < 0 || modeIdx >= filterArguments.filterGamemodes.len() )
+	{
+		modeIdx = 0
+		SetConVarInt( "filter_gamemode", 0 )
+	}
+	filterArguments.filterGamemode = filterArguments.filterGamemodes.len() > 0 ? filterArguments.filterGamemodes[ modeIdx ] : "SWITCH_ANY"
 	filterArguments.hideEmpty = GetConVarBool( "filter_hide_empty" )
 	filterArguments.hideFull = GetConVarBool( "filter_hide_full" )
 	filterArguments.hideProtected = GetConVarBool( "filter_hide_protected" )
@@ -750,6 +768,7 @@ void function WaitForServerListRequest()
 		Hud_SetText( file.serversMap[ i ], "" )
 		Hud_SetText( file.serversGamemode[ i ], "" )
 		Hud_SetText( file.serversGamestate[ i ], "" )
+		SetServerRowFocused( i, false )
 	}
 
 	HideServerInfo()
@@ -830,8 +849,36 @@ void function FilterServerList()
 	}
 	
 	// Update player and server count
-	Hud_SetText( Hud_GetChild( file.menu, "InGamePlayerLabel" ), Localize("#INGAME_PLAYERS", string( totalPlayers ) ) )
-	Hud_SetText( Hud_GetChild( file.menu, "TotalServerLabel" ),  Localize("#TOTAL_SERVERS", string( NSGetServerCount() ) ) )
+	SetServerListCounts( totalPlayers, NSGetServerCount() )
+}
+
+// The trailing space matters: the engine cuts the text to "..." when only one character follows
+// a colour code, which hid every count below 10.
+void function SetServerListCounts( int players, int servers )
+{
+	Hud_SetText( Hud_GetChild( file.menu, "InGamePlayerLabel" ), Localize( "#INGAME_PLAYERS", string( players ) ) + " " )
+	Hud_SetText( Hud_GetChild( file.menu, "TotalServerLabel" ), Localize( "#TOTAL_SERVERS", string( servers ) ) + " " )
+}
+
+// The focused row has a light background, so its text has to be dark to stay readable.
+// The game state column lies outside that background and keeps its colour.
+void function UpdateServerRowColors()
+{
+	var focused = GetFocus()
+	for ( int i = 0; i < BUTTONS_PER_PAGE; i++ )
+		SetServerRowFocused( i, focused != null && focused == file.serverButtons[ i ] )
+}
+
+void function SetServerRowFocused( int row, bool focused )
+{
+	int c = focused ? 0 : 221 // 221 is the default label colour
+	foreach ( var label in [ file.serversName[ row ], file.playerCountLabels[ row ], file.serversMap[ row ], file.serversGamemode[ row ] ] )
+		Hud_SetColor( label, c, c, c, 255 )
+}
+
+void function OnServerButtonLostFocus( var button )
+{
+	SetServerRowFocused( int( Hud_GetScriptID( button ) ), false )
 }
 
 
@@ -875,6 +922,7 @@ void function UpdateShownPage()
 		Hud_SetText( file.serversName[ 0 ], "#NS_SERVERBROWSER_NOSERVERS" )
 	}
 	UpdateListSliderHeight( float( file.filteredServers.len() ) )
+	UpdateServerRowColors()
 }
 
 void function OnServerButtonFocused( var button )
@@ -884,9 +932,11 @@ void function OnServerButtonFocused( var button )
 	
 	int scriptID = int ( Hud_GetScriptID( button ) )
 	file.serverButtonFocusedID = scriptID
-	if ( file.filteredServers.len() > 0 )
-		// file.focusedServerIndex = file.filteredServers[ file.scrollOffset + scriptID ].serverIndex
-		file.focusedServer = file.filteredServers[ file.scrollOffset + scriptID ]
+	SetServerRowFocused( scriptID, true )
+	int serverIndex = file.scrollOffset + scriptID
+	if ( serverIndex >= 0 && serverIndex < file.filteredServers.len() )
+		// file.focusedServerIndex = file.filteredServers[ serverIndex ].serverIndex
+		file.focusedServer = file.filteredServers[ serverIndex ]
 	DisplayFocusedServerInfo( scriptID )
 
 }
@@ -905,6 +955,8 @@ void function CheckDoubleClick( int scriptID, bool wasClickNav )
 
 
 	int serverIndex = file.scrollOffset + scriptID
+	if ( serverIndex < 0 || serverIndex >= file.filteredServers.len() )
+		return
 
 	bool sameServer = false
 	if ( file.lastSelectedServer == file.filteredServers[ serverIndex ] ) sameServer = true
@@ -930,7 +982,8 @@ void function DisplayFocusedServerInfo( int scriptID )
 	var menu = GetMenu( "ServerBrowserMenu" )
 
 	int serverIndex = file.scrollOffset + scriptID
-	if ( serverIndex < 0 ) serverIndex = 0
+	if ( serverIndex < 0 || serverIndex >= file.filteredServers.len() )
+		return
 
 	ServerInfo server = file.filteredServers[ serverIndex ]
 
@@ -1085,7 +1138,7 @@ void function OnServerSelected_Threaded( var button )
 		else
 		{
 			// this uses semver https://semver.org
-			array<string> serverModVersion = split( mod.name, "." )
+			array<string> serverModVersion = split( mod.version, "." )
 			array<string> clientModVersion = split( NSGetModVersionByModName( mod.name ), "." )
 
 			bool semverFail = false

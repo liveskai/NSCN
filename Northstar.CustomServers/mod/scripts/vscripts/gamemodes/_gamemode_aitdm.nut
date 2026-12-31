@@ -116,13 +116,15 @@ void function OnPlayerConnected( entity player )
 void function HandleScoreEvent( entity victim, entity attacker, var damageInfo )
 {
 	// Basic checks
-	if ( victim == attacker || !( attacker.IsPlayer() || attacker.IsTitan() ) || GetGameState() != eGameState.Playing )
+	if ( !IsValid( attacker ) || victim == attacker || !( attacker.IsPlayer() || attacker.IsTitan() ) || GetGameState() != eGameState.Playing )
 		return
 	// Hacked spectre filter
 	if ( victim.GetOwner() == attacker )
 		return
 	// NPC titans without an owner player will not count towards any team's score
-	if ( attacker.IsNPC() && attacker.IsTitan() && !IsValid( GetPetTitanOwner( attacker ) ) )
+	if ( attacker.IsNPC() && attacker.IsTitan() )
+		attacker = GetPetTitanOwner( attacker )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() )
 		return
 	
 	// Split score so we can check if we are over the score max
@@ -398,7 +400,22 @@ int function GetSpawnPointIndex( array< entity > points, int team )
 // AI can also flee deeper into their zone suggesting someone spent way too much time on this
 void function SquadHandler( array<entity> guys )
 {
-	int team = guys[0].GetTeam()
+	if ( guys.len() == 0 )
+		return
+
+	entity firstValidGuy
+	foreach ( entity guy in guys )
+	{
+		if ( IsValid( guy ) )
+		{
+			firstValidGuy = guy
+			break
+		}
+	}
+	if ( !IsValid( firstValidGuy ) )
+		return
+
+	int team = firstValidGuy.GetTeam()
 	// show the squad enemy radar
 	array<entity> players = GetPlayerArrayOfEnemies( team )
 	foreach ( entity guy in guys )

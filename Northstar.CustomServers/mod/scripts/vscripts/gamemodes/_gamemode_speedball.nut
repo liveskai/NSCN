@@ -76,6 +76,9 @@ void function OnPlayerKilled( entity victim, entity attacker, var damageInfo )
 
 void function GiveFlag( entity player )
 {
+	if ( !IsValid( file.flag ) || !IsValid( player ) )
+		return
+
 	file.flag.SetParent( player, "FLAG" )
 	file.flagCarrier = player
 	SetTeam( file.flag, player.GetTeam() )
@@ -99,26 +102,35 @@ void function DropFlagIfPhased( entity player )
 	
 	OnThreadEnd( function() : ( player ) 
 	{
-		if ( file.flag.GetParent() == player )
+		if ( ( IsValid( file.flag ) && file.flag.GetParent() == player ) || file.flagCarrier == player )
 			DropFlag()
 	})
 	
-	while( file.flag.GetParent() == player )
+	while( IsValid( file.flag ) && file.flag.GetParent() == player )
 		WaitFrame()
 }
 
 void function DropFlag()
 {
+	if ( !IsValid( file.flag ) )
+	{
+		file.flagCarrier = null
+		return
+	}
+
 	file.flag.ClearParent()
 	file.flag.SetAngles( < 0, 0, 0 > )
 	SetTeam( file.flag, TEAM_UNASSIGNED )
 	SetGlobalNetEnt( "flagCarrier", file.flag )
 	
+	entity carrier = null
 	if ( IsValid( file.flagCarrier ) )
-		EmitSoundOnEntityOnlyToPlayer( file.flagCarrier, file.flagCarrier, "UI_CTF_1P_FlagDrop" )
+		carrier = file.flagCarrier
+	if ( carrier != null )
+		EmitSoundOnEntityOnlyToPlayer( carrier, carrier, "UI_CTF_1P_FlagDrop" )
 	
 	foreach ( entity player in GetPlayerArray() )
-		MessageToPlayer( player, eEventNotifications.SPEEDBALL_FlagDropped, file.flagCarrier )
+		MessageToPlayer( player, eEventNotifications.SPEEDBALL_FlagDropped, carrier )
 	
 	file.flagCarrier = null
 }
@@ -140,18 +152,21 @@ void function CreateFlagIfNoFlagSpawnpoint()
 
 void function ResetFlag()
 {
+	file.flagCarrier = null
+	if ( !IsValid( file.flag ) || !IsValid( file.flagBase ) )
+		return
+
 	file.flag.ClearParent()
 	file.flag.SetAngles( < 0, 0, 0 > )
 	file.flag.SetVelocity( < 0, 0, 1 > ) // hack: for some reason flag won't have gravity if i don't do this
 	file.flag.SetOrigin( file.flagBase.GetOrigin() + < 0, 0, file.flagBase.GetBoundingMaxs().z * 2 > )
 	SetTeam( file.flag, TEAM_UNASSIGNED )
-	file.flagCarrier = null
 	SetGlobalNetEnt( "flagCarrier", file.flag )
 }
 
 int function TimeoutCheckFlagHolder()
 {
-	if ( file.flagCarrier == null )
+	if ( !IsValid( file.flagCarrier ) )
 		return TEAM_UNASSIGNED
 		
 	return file.flagCarrier.GetTeam()

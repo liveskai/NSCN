@@ -352,6 +352,7 @@ void function PlayerClimbsIntoRodeoPosition( entity player, entity rodeoTarget, 
 void function WatchForPlayerJumpingOffRodeo( entity player )
 {
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "RodeoOver" )
 	player.EndSignal( "RodeoPointOfNoReturn" )
 
@@ -363,7 +364,8 @@ void function WatchForPlayerJumpingOffRodeo( entity player )
 	function() : ( player )
 		{
 			//RodeoOver is signalled at the end of PlayerBeginsRodeo, so even if Rodeo ends via the Titan disconnecting etc this will run
-			RemoveButtonPressedPlayerInputCallback( player, IN_JUMP, ForceEndRodeo )
+			if ( IsValid( player ) )
+				RemoveButtonPressedPlayerInputCallback( player, IN_JUMP, ForceEndRodeo )
 		}
 	)
 

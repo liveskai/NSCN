@@ -1,0 +1,192 @@
+global function NSSetEntityScale
+global function NSGetEntityScale
+global function NSEntityScale_Init
+
+const string SCALE_TAG = "NSEntityScale"
+
+struct
+{
+	table<entity, float> playerScale
+} file
+
+void function NSEntityScale_Init()
+{
+	RegisterSignal( "NSEntityScaleChanged" )
+	AddCallback_OnPlayerRespawned( ReapplyPlayerScale )
+	AddCallback_OnPilotBecomesTitan( OnPilotBecomesTitan_ResetScale )
+	AddCallback_OnTitanBecomesPilot( OnTitanBecomesPilot_ReapplyScale )
+	AddCallback_OnClientDisconnected( ForgetPlayerScale )
+}
+
+float function NSGetEntityScale( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return 1.0
+
+	try
+	{
+		float s = float( ent.kv.modelscale )
+		if ( s != s || s <= 0.0 )
+			return 1.0
+		return s
+	}
+	catch ( ex )
+	{
+		return 1.0
+	}
+}
+
+// Resizes an NPC, player or prop: what is drawn, what bullets hit, and its collision box. 1.0 is the normal size.
+// Players also get the matching eye height, predicted by their client. Movement speed and damage stay as they are.
+void function NSSetEntityScale( entity ent, float scale )
+{
+	if ( !IsValid( ent ) )
+		return
+
+	if ( scale != scale )
+		return
+
+	scale = clamp( scale, 0.1, 10.0 )
+	bool isDefault = fabs( scale - 1.0 ) < 0.0001
+	if ( isDefault )
+		scale = 1.0
+
+	float prev = NSGetEntityScale( ent )
+	if ( prev <= 0.0 )
+		prev = 1.0
+	float change = scale / prev
+
+	try
+	{
+		ent.kv.modelscale = scale
+	}
+	catch ( ex )
+	{
+		return
+	}
+
+	if ( ent.IsPlayer() )
+	{
+		if ( isDefault )
+		{
+			if ( ent in file.playerScale )
+				delete file.playerScale[ ent ]
+		}
+		else if ( !ent.IsTitan() )
+		{
+			file.playerScale[ ent ] <- scale
+		}
+
+		ScalePlayerSettings( ent, scale )
+	}
+	else if ( ent.IsNPC() )
+	{
+		ent.SetBoundingBox( ent.GetBoundingMins() * change, ent.GetBoundingMaxs() * change )
+	}
+
+	if ( ent.IsPlayer() )
+	{
+		if ( IsAlive( ent ) )
+			thread ScaleWeapons( ent, scale )
+	}
+	else if ( ent.IsNPC() )
+	{
+		if ( IsAlive( ent ) )
+			ScaleEntityWeaponsOnce( ent, scale )
+	}
+}
+
+void function ScaleEntityWeaponsOnce( entity ent, float scale )
+{
+	array<entity> weapons = ent.GetMainWeapons()
+	weapons.extend( ent.GetOffhandWeapons() )
+	foreach ( entity weapon in weapons )
+	{
+		if ( !IsValid( weapon ) )
+			continue
+		if ( fabs( NSGetEntityScale( weapon ) - scale ) >= 0.0001 )
+		{
+			try
+			{
+				weapon.kv.modelscale = scale
+			}
+			catch ( ex )
+			{
+			}
+		}
+	}
+}
+
+// Guns are entities of their own, and new ones can be picked up at any time
+void function ScaleWeapons( entity ent, float scale )
+{
+	if ( !IsValid( ent ) || !IsAlive( ent ) )
+		return
+
+	ent.Signal( "NSEntityScaleChanged" )
+	ent.EndSignal( "NSEntityScaleChanged" )
+	ent.EndSignal( "OnDeath" )
+	ent.EndSignal( "OnDestroy" )
+
+	while ( IsValid( ent ) && IsAlive( ent ) )
+	{
+		ScaleEntityWeaponsOnce( ent, scale )
+
+		if ( fabs( scale - 1.0 ) < 0.0001 )
+			return
+		wait 0.2
+	}
+}
+
+void function ScalePlayerSettings( entity player, float scale )
+{
+	NSClearPlayerSetting( player, "", SCALE_TAG )
+	if ( fabs( scale - 1.0 ) < 0.0001 || player.IsTitan() )
+		return
+	foreach ( stance in [ "stand", "crouch" ] )
+	{
+		foreach ( key in [ "viewheight.z", "firstpersonproxyoffset.z", "hull_min.x", "hull_min.y", "hull_max.x", "hull_max.y", "hull_max.z" ] )
+			NSScalePlayerSetting( player, stance + "." + key, scale, SCALE_TAG, false )
+	}
+}
+
+// Death resets the size of the model; re-apply saved Pilot scale on Pilot respawn
+void function ReapplyPlayerScale( entity player )
+{
+	if ( IsValid( player ) && !player.IsTitan() && player in file.playerScale )
+		NSSetEntityScale( player, file.playerScale[ player ] )
+}
+
+// Embarking a Titan clears Pilot stance overrides (persist = false) and restores normal Titan model/weapon scale
+void function OnPilotBecomesTitan_ResetScale( entity player, entity titan )
+{
+	if ( !IsValid( player ) )
+		return
+
+	NSClearPlayerSetting( player, "", SCALE_TAG )
+	if ( player in file.playerScale )
+	{
+		try
+		{
+			player.kv.modelscale = 1.0
+		}
+		catch ( ex )
+		{
+		}
+		if ( IsAlive( player ) )
+			thread ScaleWeapons( player, 1.0 )
+	}
+}
+
+// Disembarking back to Pilot restores the saved Pilot scale
+void function OnTitanBecomesPilot_ReapplyScale( entity player, entity titan )
+{
+	if ( IsValid( player ) && !player.IsTitan() && player in file.playerScale )
+		NSSetEntityScale( player, file.playerScale[ player ] )
+}
+
+void function ForgetPlayerScale( entity player )
+{
+	if ( player in file.playerScale )
+		delete file.playerScale[ player ]
+}

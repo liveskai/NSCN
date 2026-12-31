@@ -124,7 +124,7 @@ void function RegisterChallenges_OnMatchEnd()
 
 void function TDMChallenges_OnPlayerKilled( entity victim, entity attacker, var damageInfo )
 {
-	if ( victim == attacker || !attacker.IsPlayer() || GetGameState() != eGameState.Playing )
+	if ( victim == attacker || !IsValid( attacker ) || !attacker.IsPlayer() || GetGameState() != eGameState.Playing )
 		return
 	
 	if ( victim.IsPlayer() )
@@ -145,7 +145,7 @@ void function TDMChallenges_OnPlayerKilled( entity victim, entity attacker, var 
 
 void function FFAChallenges_OnPlayerKilled( entity victim, entity attacker, var damageInfo )
 {
-	if ( victim == attacker || !attacker.IsPlayer() || GetGameState() != eGameState.Playing )
+	if ( victim == attacker || !IsValid( attacker ) || !attacker.IsPlayer() || GetGameState() != eGameState.Playing )
 		return
 	
 	if ( victim.IsPlayer() && attacker in file.pilotstreak )
@@ -161,7 +161,9 @@ void function FFAChallenges_OnPlayerKilled( entity victim, entity attacker, var 
 
 bool function HasPlayerCompletedMeritScore( entity player )
 {
-	Assert( player in file.playerChallenge, player + " is not registered in the challenge pool hooks." )
+	if ( !IsValid( player ) || !( player in file.playerChallenge ) )
+		return false
+
 	return file.playerChallenge[ player ]
 }
 
@@ -182,6 +184,9 @@ bool function HasPlayerCompletedMeritScore( entity player )
 
 void function SetPlayerChallengeEvacState( entity player, int successEvac = 0 )
 {
+	if ( !IsValid( player ) || !( player in file.playerTotalMeritCount ) )
+		return
+
 	if( successEvac == 0 ) //Evac Ship destroyed
 		Remote_CallFunction_UI( player, "SCB_SetEvacMeritState", 2 )
 	
@@ -199,6 +204,9 @@ void function SetPlayerChallengeEvacState( entity player, int successEvac = 0 )
 
 void function SetPlayerChallengeMatchWon( entity player, bool playerWon )
 {
+	if ( !IsValid( player ) || !( player in file.playerTotalMeritCount ) )
+		return
+
 	if( playerWon )
 	{
 		file.playerTotalMeritCount[ player ]++
@@ -213,6 +221,9 @@ void function SetPlayerChallengeMatchWon( entity player, bool playerWon )
 
 void function SetPlayerChallengeMatchComplete( entity player )
 {
+	if ( !IsValid( player ) || !( player in file.playerTotalMeritCount ) )
+		return
+
 	file.playerTotalMeritCount[ player ]++
 	Remote_CallFunction_UI( player, "SCB_SetCompleteMeritState", 1 )
 	player.SetPersistentVar( "xp_match[" + XP_TYPE.MATCH_COMPLETED + "]", 1 )
@@ -237,6 +248,9 @@ void function SetPlayerChallengeSquadLeader( entity player )
 
 void function SetPlayerChallengeMeritScore( entity player )
 {
+	if ( !IsValid( player ) || !( player in file.playerChallenge ) || !( player in file.playerTotalMeritCount ) )
+		return
+
 	if( !HasPlayerCompletedMeritScore( player ) )
 	{
 		file.playerChallenge[ player ] = true
@@ -250,6 +264,9 @@ void function SetPlayerChallengeMeritScore( entity player )
 
 void function IncrementPlayerChallengeTitanLeveledUp( entity player )
 {
+	if ( !IsValid( player ) || !( player in file.playerTotalMeritCount ) )
+		return
+
 	player.p.meritData.titanMerits++
 	file.playerTotalMeritCount[ player ]++
 	
@@ -259,6 +276,9 @@ void function IncrementPlayerChallengeTitanLeveledUp( entity player )
 
 void function IncrementPlayerChallengeWeaponLeveledUp( entity player )
 {
+	if ( !IsValid( player ) || !( player in file.playerTotalMeritCount ) )
+		return
+
 	player.p.meritData.weaponMerits++
 	file.playerTotalMeritCount[ player ]++
 		
@@ -268,6 +288,9 @@ void function IncrementPlayerChallengeWeaponLeveledUp( entity player )
 
 void function IncrementPlayerChallengeFactionLeveledUp( entity player )
 {
+	if ( !IsValid( player ) || !( player in file.playerTotalMeritCount ) )
+		return
+
 	file.playerTotalMeritCount[ player ]++
 	Remote_CallFunction_UI( player, "SCB_SetMeritCount", file.playerTotalMeritCount[ player ] )
 }

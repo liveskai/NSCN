@@ -1,0 +1,261 @@
+global function ShowRespawnSelect_SP
+global function ClRespawnselect_SP_Init
+global function DisableDeathBlur
+global function DisplayRespawnPrompt
+
+struct
+{
+	bool deathBlur = true
+	bool canRespawn = false
+	bool buttonsRegistered = false
+	float lastRespawnPressTime = -10.0
+	int promptToken = 0
+	var respawnHintRui
+} file
+
+
+void function ClRespawnselect_SP_Init()
+{
+	if ( !IsSPCoopMode() )
+		Assert( !IsMultiplayer() )
+
+	if ( IsSPCoopMode() )
+		file.deathBlur = false
+
+	AddCallback_OnPlayerLifeStateChanged( Callback_PlayerLifestateChanged )
+	file.respawnHintRui = RuiCreate( $"ui/respawn_hint.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, RUI_SORT_SCREENFADE + 100 )
+	RuiSetResolutionToScreenSize( file.respawnHintRui )
+
+	if ( IsSPCoopMode() )
+	{
+		RegisterButtonPressedCallback( KEY_SPACE, PlayerPressed_RespawnPilotSP )
+		RegisterButtonPressedCallback( BUTTON_X, PlayerPressed_RespawnPilotSP )
+		file.buttonsRegistered = true
+	}
+}
+
+void function Callback_PlayerLifestateChanged( entity player, int oldLifeState, int newLifeState )
+{
+	if ( player.GetPlayerSettings() == "spectator" )
+	{
+		if ( !IsTestMap() )
+		{
+			ScreenFade( GetLocalViewPlayer(), 0, 0, 0, 255, 0.5, 1.0, FFADE_IN )
+		}
+		return
+	}
+
+	if ( oldLifeState == newLifeState )
+		return
+
+	if ( player != GetLocalViewPlayer() )
+		return
+
+	if ( newLifeState == LIFE_ALIVE )
+	{
+		file.promptToken++
+		file.canRespawn = false
+		RuiSetBool( file.respawnHintRui, "isVisible", false )
+		SetScreenBlur( 0.0, 0.2, EASING_LINEAR )
+		return
+	}
+
+	if ( newLifeState == LIFE_DEAD )
+	{
+		if ( IsSPCoopMode() )
+			DisplayRespawnPrompt()
+		else
+			thread ShowRespawnSelect_SP()
+	}
+}
+
+void function DisableDeathBlur()
+{
+	file.deathBlur = false
+}
+
+void function ShowRespawnSelect_SP()
+{
+	if ( IsSPCoopMode() )
+		return
+
+	if ( IsAlive( GetLocalViewPlayer() ) )
+		return
+
+	wait 1.5
+
+	if ( file.deathBlur )
+		SetScreenBlur( 1.0, 1.0, EASING_LINEAR )
+
+	wait 0.25
+	ScreenFade( GetLocalViewPlayer(), 0, 0, 0, 255, 0.8, 5, FFADE_OUT )
+}
+
+void function PlayerPressed_RespawnPilotSP( entity player )
+{
+	if ( !IsValid( player ) )
+		return
+
+	if ( IsSPCoopMode() )
+	{
+		if ( !file.canRespawn || IsAlive( player ) )
+			return
+		if ( ( Time() - file.lastRespawnPressTime ) < 0.35 )
+			return
+
+		file.lastRespawnPressTime = Time()
+		player.ClientCommand( "RespawnNowSP" )
+		// Keep file.canRespawn and prompt visible until LIFE_ALIVE confirms server accepted respawn
+		return
+	}
+
+	player.ClientCommand( "RespawnNowSP" )
+	RuiSetBool( file.respawnHintRui, "isVisible", false )
+	file.canRespawn = false
+}
+
+void function DisplayRespawnPrompt()
+{
+	if ( !IsSPCoopMode() )
+	{
+		if ( !file.buttonsRegistered )
+		{
+			RegisterButtonPressedCallback( KEY_SPACE, PlayerPressed_RespawnPilotSP )
+			RegisterButtonPressedCallback( BUTTON_X, PlayerPressed_RespawnPilotSP )
+			file.buttonsRegistered = true
+		}
+		RuiSetBool( file.respawnHintRui, "isVisible", true )
+		return
+	}
+
+	if ( !IsSquadDead() )
+		thread WaitToDisplayRespawnPrompt()
+	else
+		thread LevelFailedEffect()
+}
+
+void function WaitToDisplayRespawnPrompt()
+{
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	player.EndSignal( "OnDestroy" )
+
+	file.promptToken++
+	int myToken = file.promptToken
+	file.canRespawn = false
+
+	// Wait one frame so server-replicated nextRespawnTime arrives
+	WaitFrame()
+	if ( file.promptToken != myToken || !IsValid( player ) || IsAlive( player ) )
+	{
+		RuiSetBool( file.respawnHintRui, "isVisible", false )
+		return
+	}
+
+	if ( GetConVarBool( "ns_coop_mod_iron" ) )
+	{
+		RuiSetBool( file.respawnHintRui, "isVisible", false )
+		var hint = CreateFullscreenRui( $"ui/sp_onscreen_hint.rpak", RUI_SORT_SCREENFADE + 100 )
+		OnThreadEnd( void function() : ( hint ) { RuiDestroyIfAlive( hint ) } )
+		RuiSetResolutionToScreenSize( hint )
+		RuiSetString( hint, "locStringGamepad", "#COOP_IRON_SPECTATE" )
+		RuiSetFloat( hint, "duration", -1.0 )
+		RuiSetBool( hint, "displayCentered", false )
+		while ( myToken == file.promptToken && !IsAlive( player ) && !IsSquadDead() )
+			wait 0.1
+		return
+	}
+
+	RuiSetBool( file.respawnHintRui, "isVisible", true )
+
+	if ( GetConVarFloat( "ns_coop_respawn_delay" ) <= 0.0 )
+	{
+		RuiSetGameTime( file.respawnHintRui, "nextSpawnTime", Time() )
+		file.canRespawn = true
+		return
+	}
+
+	float nextSpawn = expect float( player.nv.nextRespawnTime )
+	if ( nextSpawn <= Time() )
+		nextSpawn = Time() + max( 1.0, GetConVarFloat( "ns_coop_respawn_delay" ) )
+
+	RuiSetGameTime( file.respawnHintRui, "nextSpawnTime", nextSpawn )
+
+	while ( file.promptToken == myToken && IsValid( player ) && !IsAlive( player ) )
+	{
+		float replicated = expect float( player.nv.nextRespawnTime )
+		if ( replicated > nextSpawn )
+		{
+			nextSpawn = replicated
+			RuiSetGameTime( file.respawnHintRui, "nextSpawnTime", nextSpawn )
+		}
+
+		if ( Time() >= nextSpawn )
+		{
+			file.canRespawn = true
+			return
+		}
+
+		wait 0.1
+	}
+}
+
+void function LevelFailedEffect()
+{
+	file.promptToken++
+	int myToken = file.promptToken
+
+	wait 1.5
+	entity player = GetLocalViewPlayer()
+	if ( file.promptToken != myToken || !IsValid( player ) || IsAlive( player ) )
+		return
+
+	// If a teammate joined or revived while dead, recover to normal respawn prompt instead of fading out
+	if ( !IsSquadDead() )
+	{
+		thread WaitToDisplayRespawnPrompt()
+		return
+	}
+
+	SetScreenBlur( 1.0, 1.0, EASING_LINEAR )
+	wait 0.25
+
+	player = GetLocalViewPlayer()
+	if ( file.promptToken != myToken || !IsValid( player ) || IsAlive( player ) )
+		return
+
+	if ( !IsSquadDead() )
+	{
+		SetScreenBlur( 0.0, 0.2, EASING_LINEAR )
+		thread WaitToDisplayRespawnPrompt()
+		return
+	}
+
+	ScreenFade( player, 0, 0, 0, 255, 0.8, 5, FFADE_OUT )
+
+	// The wipe timer can be cancelled by a late join after the fade has
+	// started. No new local life-state event will restore the prompt then.
+	while ( myToken == file.promptToken && IsValid( player ) && !IsAlive( player ) )
+	{
+		if ( !IsSquadDead() )
+		{
+			ScreenFade( player, 0, 0, 0, 0, 0.2, 0, FFADE_IN | FFADE_PURGE )
+			SetScreenBlur( 0.0, 0.2, EASING_LINEAR )
+			thread WaitToDisplayRespawnPrompt()
+			return
+		}
+		wait 0.1
+	}
+}
+
+bool function IsSquadDead()
+{
+	foreach ( entity player in GetPlayerArray() )
+	{
+		if ( IsValid( player ) && IsAlive( player ) )
+			return false
+	}
+	return true
+}

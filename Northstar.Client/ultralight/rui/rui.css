@@ -1,0 +1,315 @@
+@font-face {
+	font-family: "NSCN TF2 Latin";
+	src: url("file:///tf2font/metronicpro-regular.otf");
+	font-weight: 100 400;
+	font-style: normal;
+	unicode-range: U+0000-024F, U+2000-206F, U+E000-F8FF;
+}
+
+@font-face {
+	font-family: "NSCN TF2 Latin";
+	src: url("file:///tf2font/metronicpro-semibold.otf");
+	font-weight: 401 900;
+	font-style: normal;
+	unicode-range: U+0000-024F, U+2000-206F, U+E000-F8FF;
+}
+
+@font-face {
+	font-family: "NSCN TF2 Display";
+	src: url("file:///tf2font/titanfall-regular.otf");
+	font-weight: 100 900;
+	font-style: normal;
+	unicode-range: U+0000-024F, U+2000-206F, U+E000-F8FF;
+}
+
+/* The fonts the game's font table assigns to the VGUI faces "Default" / "DefaultBold" (resolved natively).
+   Restricted to Latin/symbols/PUA (native draws ★ etc. from this font, smaller than Noto does) so CJK always renders in Source Han Sans CJK SC (NotoSansSC-VF.ttf) instead of
+   legacy loli.ttf (Microsoft YaHei Regular). */
+@font-face {
+	font-family: "NSCN VGUI";
+	src: url("file:///tf2font/vgui-default.ttf");
+	font-weight: 100 500;
+	font-style: normal;
+	unicode-range: U+0000-024F, U+2000-206F, U+2190-27BF, U+E000-F8FF;
+}
+
+@font-face {
+	font-family: "NSCN VGUI";
+	src: url("file:///tf2font/vgui-defaultbold.ttf");
+	font-weight: 501 900;
+	font-style: normal;
+	unicode-range: U+0000-024F, U+2000-206F, U+2190-27BF, U+E000-F8FF;
+}
+
+@font-face {
+	font-family: "Source Han Sans CJK SC";
+	src: url("file:///fonts/NotoSansSC-VF.ttf") format("truetype");
+	font-weight: 100 900;
+	font-style: normal;
+}
+
+* {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+html,
+body {
+	width: 100vw;
+	height: 100vh;
+	overflow: hidden;
+	background: transparent;
+	pointer-events: none;
+	font-family: "NSCN TF2 Latin", "Source Han Sans CJK SC", "NSCN Sans", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+
+#rui-stage {
+	position: fixed;
+	inset: 0;
+	width: 100vw;
+	height: 100vh;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.rui-inst {
+	position: absolute;
+	left: 0;
+	top: 0;
+	overflow: visible;
+	pointer-events: none;
+	contain: layout style;
+}
+
+/* Respawn inline RUI color/style tags (`0 default/style0, `1 cyan/style1, `2 orange/style2, `3 red/style3, `4 green) */
+.rui-c0,
+.rui-c1,
+.rui-c2,
+.rui-c3 { vertical-align: baseline; line-height: 0; }
+.rui-c0 { color: var(--rui-c0, inherit); }
+.rui-c1 { color: var(--rui-c1, #7ed4ff); }
+.rui-c2 { color: var(--rui-c2, #ffb43b); }
+.rui-c3 { color: var(--rui-c3, #ff6259); }
+.rui-c4 { color: #84e888; }
+
+/* Inline TF2 GPU sprites (%$asset%) & KBM keycap / mouse prompts (%[|MOUSE1]%) */
+.rui-inline-icon {
+	display: inline-block;
+	height: 1.16em;
+	width: auto;
+	vertical-align: -0.18em;
+	margin: -0.45em 0 0 0;
+	object-fit: contain;
+	pointer-events: none;
+}
+
+.rui-keycap {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	/* Measured vs native rui/borders/key_border at 1280x720 (tchinese settings description):
+	   box 18px tall, near-black fill; at 1920x1080 a single letter ("E") is a 24x31px box with a 2px border.
+	   HUD hints: label ~1.05em,
+	   bottom edge level with the CJK glyphs, ~1px extra gap either side of the spaces.
+	   The raise uses position:relative so the keycap never grows the line box (vertical-align did, pushing
+	   every following line of a wrapped description down by 3px). */
+	min-width: 0.86em;
+	height: 1.12em;
+	box-sizing: border-box;
+	padding: 0.20em 0.08em 0;
+	/* The negative vertical margins keep the box out of the line height: it is taller than the line's text and
+	   would push the whole line down by 3px at 1080p. */
+	margin: -0.3em 2px -0.3em 1px;
+	font-size: 1.05em;
+	font-weight: 360;
+	line-height: 1;
+	vertical-align: 0.02em;
+	position: relative;
+	top: -0.015em;
+	/* 2px at 1080p, 1px at 720p, like native (widths round down to whole pixels). */
+	border: 0.075em solid currentColor;
+	border-radius: 0.18em;
+	background: rgba(28, 28, 28, 0.94);
+}
+
+.rui-mouse-icon {
+	display: inline-block;
+	position: relative;
+	width: 0.78em;
+	height: 1.1em;
+	/* Negative vertical margins: see .rui-keycap. */
+	margin: -0.3em 5px -0.3em 1px;
+	vertical-align: -0.15em;
+	border: 1.5px solid currentColor;
+	border-radius: 0.38em 0.38em 0.44em 0.44em;
+	overflow: hidden;
+	opacity: 0.92;
+}
+
+.rui-mouse-l,
+.rui-mouse-r {
+	position: absolute;
+	top: 0;
+	width: 50%;
+	height: 46%;
+	border-bottom: 1.2px solid currentColor;
+}
+
+.rui-mouse-l {
+	left: 0;
+	border-right: 1px solid currentColor;
+}
+
+.rui-mouse-r {
+	right: 0;
+}
+
+.rui-mouse-m {
+	position: absolute;
+	left: 50%;
+	top: 12%;
+	width: 2px;
+	height: 28%;
+	transform: translateX(-50%);
+	background: currentColor;
+	border-radius: 1px;
+}
+
+.rui-mouse-icon.is-btn-1 .rui-mouse-l,
+.rui-mouse-icon.is-btn-2 .rui-mouse-r,
+.rui-mouse-icon.is-btn-3 .rui-mouse-m {
+	background: currentColor;
+}
+
+/* ==========================================================================
+   Stage 3D: Bridged VGUI 2D Text (__vgui_text)
+   ========================================================================== */
+
+.rui-vgui-text {
+	font-family: "NSCN VGUI", "NSCN TF2 Latin", "Source Han Sans CJK SC", "NSCN Sans", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+	/* Native VGUI places glyphs by plain advance widths: no kerning pairs, no ligatures. */
+	font-kerning: none;
+	font-variant-ligatures: none;
+	width: 100%;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	white-space: pre;
+	line-height: 1;
+	overflow: visible;
+	pointer-events: none;
+}
+
+.rui-vgui-text-inner {
+	position: relative;
+	/* Baseline offset for the game's VGUI font ("NSCN VGUI"), measured against native in the lobby. */
+	top: 0.02em;
+	display: inline-block;
+	white-space: pre;
+}
+
+/* CJK runs at the native CJK advance (core_ui.js sets --vgui-cjk-em = cjkPx / fontPx). */
+.rui-vgui-text-inner .rui-cjk {
+	font-size: var(--vgui-cjk-em, 1em);
+}
+
+/* Dark text on a light bar. The VGUI regular and bold faces are often the same file (loli.ttf), so thicken
+   Latin with same-colour copies. CJK uses the variable font's weight instead. */
+.rui-vgui-text.is-dark .rui-vgui-text-inner {
+	text-shadow: 0.35px 0 0 currentColor, -0.35px 0 0 currentColor;
+}
+
+/* The RUI Latin font needs about half of that. */
+.rui-univ-text.is-dark .rui-univ-text-inner {
+	text-shadow: 0.35px 0 0 rgba(0, 0, 0, 0.5);
+}
+
+.rui-univ-text.is-dark .rui-univ-text-inner .rui-cjk,
+.rui-vgui-text.is-dark .rui-vgui-text-inner .rui-cjk {
+	text-shadow: none;
+}
+
+.rui-vgui-text-inner.is-pipe {
+	top: 0;
+}
+
+.rui-univ-text {
+	width: 100%;
+	height: 100%;
+	line-height: 1.15;
+	white-space: pre-wrap;
+	word-break: break-word;
+	overflow: visible;
+	pointer-events: none;
+	transform-origin: 0 0;
+}
+
+.rui-univ-text-inner {
+	display: block;
+	width: 100%;
+	/* Native sets Latin 0.11em higher than a shared baseline does (3px at 1080p in a HUD hint) while CJK already
+	   sits right, so raise the whole line and put the CJK runs back. */
+	position: relative;
+	top: -0.11em;
+}
+.rui-univ-text-inner .rui-cjk {
+	position: relative;
+	top: 0.11em;
+}
+
+/* The monospace HUD rows set CJK higher than the other fonts do. */
+.rui-univ-text.is-mono .rui-univ-text-inner .rui-cjk {
+	top: 0.03em;
+}
+
+/* CJK runs use the native TF2 font's CJK advance (set per element as --rui-cjk-ls by core_ui.js). */
+.rui-cjk {
+	letter-spacing: var(--rui-cjk-ls, 0em);
+}
+
+/* Native centres fullwidth ：；！？ in the cell; Noto SC sets them left (measured +4px at 15px, tchinese). */
+.rui-cjk-cpunct {
+	position: relative;
+	left: 0.27em;
+}
+
+.rui-univ-text.is-nowrap {
+	white-space: pre;
+	word-break: normal;
+}
+
+.rui-univ-text.is-single-line {
+	display: flex;
+	align-items: flex-start;
+	white-space: pre;
+	word-break: normal;
+}
+
+.rui-univ-text.is-single-line .rui-univ-text-inner {
+	display: inline-block;
+	width: auto;
+	flex-shrink: 0;
+}
+
+.rui-univ-text.is-display,
+.rui-c0.is-display,
+.rui-c1.is-display,
+.rui-c2.is-display,
+.rui-c3.is-display {
+	font-family: "NSCN TF2 Display", "NSCN TF2 Latin", "Source Han Sans CJK SC", sans-serif;
+	letter-spacing: 0;
+}
+
+.rui-univ-text.is-mono,
+.rui-c0.is-mono,
+.rui-c1.is-mono,
+.rui-c2.is-mono,
+.rui-c3.is-mono {
+	font-family: "NSCN TF2 Latin", "Source Han Sans CJK SC", monospace;
+	letter-spacing: 0;
+}

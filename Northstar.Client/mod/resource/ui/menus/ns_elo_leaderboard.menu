@@ -1,0 +1,767 @@
+resource/ui/menus/ns_elo_leaderboard.menu
+{
+	menu
+	{
+		ControlName				Frame
+		xpos					0
+		ypos					0
+		zpos					3
+		wide					f0
+		tall					f0
+		autoResize				0
+		visible					1
+		enabled					1
+		pinCorner				0
+		PaintBackgroundType		0
+		infocus_bgcolor_override	"0 0 0 0"
+		outoffocus_bgcolor_override	"0 0 0 0"
+
+		DarkenBackground
+		{
+			ControlName			Label
+			xpos				0
+			ypos				0
+			zpos				0
+			wide				%100
+			tall				%100
+			labelText			""
+			bgcolor_override	"0 0 0 128"
+			visible				1
+			paintbackground		1
+		}
+
+		Vignette
+		{
+			ControlName			ImagePanel
+			InheritProperties	MenuVignette
+		}
+
+		ImgTopBar
+		{
+			ControlName			ImagePanel
+			InheritProperties	MenuTopBar
+		}
+
+		Title
+		{
+			ControlName			Label
+			InheritProperties	MenuTitle
+			labelText			"#ELO_LEADERBOARD_TITLE"
+		}
+
+		// =========================================================================
+		// COMPACT TOOLBAR ROW (Status, Mode Dropdown, Placement Filter, Actions)
+		// =========================================================================
+		LblStatusBanner
+		{
+			ControlName			Label
+			xpos				96
+			ypos				137
+			zpos				5
+			wide				674
+			tall				30
+			font				Default_21
+			fgcolor_override	"221 221 221 255"
+			labelText			""
+			textAlignment		west
+			visible				1
+		}
+
+		BtnModeDropdown
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				132
+			zpos				80
+			wide				320
+			tall				40
+			labelText			""
+			textAlignment		west
+			visible				1
+		}
+
+		BtnToggleUnranked
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				1114
+			ypos				132
+			zpos				10
+			wide				310
+			tall				40
+			labelText			"#ELO_BTN_UNRANKED_OFF"
+			textAlignment		center
+			visible				1
+		}
+
+		BtnMyRating
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				1434
+			ypos				132
+			zpos				10
+			wide				210
+			tall				40
+			labelText			"#ELO_BTN_MY_RATING"
+			textAlignment		center
+			visible				1
+		}
+
+		BtnRefresh
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				1654
+			ypos				132
+			zpos				10
+			wide				170
+			tall				40
+			labelText			"#ELO_BTN_REFRESH"
+			textAlignment		center
+			visible				1
+		}
+
+		// =========================================================================
+		// LEADERBOARD VIEW (13 clickable player rows)
+		// =========================================================================
+		BoardCardBg
+		{
+			ControlName			Label
+			xpos				96
+			ypos				186
+			zpos				2
+			wide				1728
+			tall				718
+			labelText			""
+			bgcolor_override	"0 0 0 100"
+			visible				1
+			paintbackground		1
+		}
+
+		BoardHeader
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    196
+			zpos                    10
+			wide                    1696
+			tall                    38
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 128"
+		}
+		BoardRow0
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    240
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		BoardRow1
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    290
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		BoardRow2
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    340
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		BoardRow3
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    390
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		BoardRow4
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    440
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		BoardRow5
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    490
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		BoardRow6
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    540
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		BoardRow7
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    590
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		BoardRow8
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    640
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		BoardRow9
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    690
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		BoardRow10
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    740
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		BoardRow11
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    790
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		BoardRow12
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_board.res"
+			xpos                    112
+			ypos                    840
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		LblBoardEmpty
+		{
+			ControlName			Label
+			xpos				116
+			ypos				480
+			zpos				8
+			wide				1688
+			tall				60
+			font				Default_27
+			fgcolor_override	"221 221 221 255"
+			labelText			""
+			textAlignment		center
+			visible				0
+		}
+
+		// =========================================================================
+		// PLAYER DRILL-DOWN & MATCH HISTORY VIEW (11 rows)
+		// =========================================================================
+		LblPlayerHeader
+		{
+			ControlName			Label
+			xpos				116
+			ypos				200
+			zpos				8
+			wide				1320
+			tall				40
+			font				DefaultBold_34
+			fgcolor_override	"255 255 255 255"
+			labelText			""
+			textAlignment		west
+			visible				0
+		}
+
+		LblPlayerStats
+		{
+			ControlName			Label
+			xpos				116
+			ypos				246
+			zpos				8
+			wide				1320
+			tall				34
+			font				Default_27
+			fgcolor_override	"221 221 221 255"
+			labelText			""
+			textAlignment		west
+			visible				0
+		}
+
+		BtnBackToBoard
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				1464
+			ypos				206
+			zpos				12
+			wide				340
+			tall				44
+			labelText			"#ELO_BTN_BACK_TO_BOARD"
+			textAlignment		center
+			visible				0
+		}
+
+		HistoryHeader
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    298
+			zpos                    10
+			wide                    1696
+			tall                    38
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 128"
+		}
+		HistoryRow0
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    346
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		HistoryRow1
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    395
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		HistoryRow2
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    444
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		HistoryRow3
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    493
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		HistoryRow4
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    542
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		HistoryRow5
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    591
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		HistoryRow6
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    640
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		HistoryRow7
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    689
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		HistoryRow8
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    738
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+		HistoryRow9
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    787
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 100"
+		}
+		HistoryRow10
+		{
+			ControlName             CNestedPanel
+			controlSettingsFile     "resource/ui/menus/panels/ns_elo_history.res"
+			xpos                    112
+			ypos                    836
+			zpos                    10
+			wide                    1696
+			tall                    46
+			visible                 0
+			paintbackground         1
+			bgcolor_override        "0 0 0 64"
+		}
+
+		// =========================================================================
+		// PAGINATION CONTROLS
+		// =========================================================================
+		BtnPrevPage
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				96
+			ypos				920
+			zpos				10
+			wide				180
+			tall				44
+			labelText			"#ELO_BTN_PREV_PAGE"
+			textAlignment		center
+			visible				1
+		}
+
+		LblPageInfo
+		{
+			ControlName			Label
+			xpos				292
+			ypos				924
+			zpos				6
+			wide				1336
+			tall				36
+			font				Default_27
+			fgcolor_override	"230 230 230 255"
+			labelText			""
+			textAlignment		center
+			visible				1
+		}
+
+		BtnNextPage
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				1644
+			ypos				920
+			zpos				10
+			wide				180
+			tall				44
+			labelText			"#ELO_BTN_NEXT_PAGE"
+			textAlignment		center
+			visible				1
+		}
+
+		// =========================================================================
+		// FLOATING MODE DROPDOWN OVERLAY (up to 10 rated modes from database)
+		// =========================================================================
+		ModeDropdownBackdrop
+		{
+			ControlName			RuiButton
+			xpos				0
+			ypos				0
+			zpos				70
+			wide				f0
+			tall				f0
+			labelText			""
+			paintbackground		0
+			visible				0
+		}
+
+		ModeDropdownBg
+		{
+			ControlName			Label
+			xpos				780
+			ypos				174
+			zpos				75
+			wide				328
+			tall				410
+			labelText			""
+			bgcolor_override	"12 16 22 242"
+			visible				0
+			paintbackground		1
+		}
+
+		BtnModeOption0
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				180
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			0
+			visible				0
+		}
+		BtnModeOption1
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				220
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			1
+			visible				0
+		}
+		BtnModeOption2
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				260
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			2
+			visible				0
+		}
+		BtnModeOption3
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				300
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			3
+			visible				0
+		}
+		BtnModeOption4
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				340
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			4
+			visible				0
+		}
+		BtnModeOption5
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				380
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			5
+			visible				0
+		}
+		BtnModeOption6
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				420
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			6
+			visible				0
+		}
+		BtnModeOption7
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				460
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			7
+			visible				0
+		}
+		BtnModeOption8
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				500
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			8
+			visible				0
+		}
+		BtnModeOption9
+		{
+			ControlName			RuiButton
+			InheritProperties	RuiSmallButton
+			xpos				784
+			ypos				540
+			zpos				80
+			wide				320
+			tall				38
+			labelText			""
+			textAlignment		west
+			scriptID			9
+			visible				0
+		}
+
+		FooterButtons
+		{
+			ControlName			CNestedPanel
+			InheritProperties	FooterButtons
+		}
+	}
+}

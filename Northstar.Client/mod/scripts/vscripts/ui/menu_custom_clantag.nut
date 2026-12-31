@@ -115,7 +115,7 @@ void function OnTestLobbyMenu_Close()
 {
 	while( true )
 	{
-		if( Hud_GetHudName( uiGlobal.activeMenu ) != "menu_LobbyMenu" || file.LostFocus )
+		if( uiGlobal.activeMenu == null || Hud_GetHudName( uiGlobal.activeMenu ) != "menu_LobbyMenu" || file.LostFocus )
 		{
 			Hud_Hide( file.TitleLabel )
 			Hud_Hide( file.Blackground )

@@ -135,6 +135,9 @@ void function EvacEpilogue()
 
 void function EvacSpectatorFunc( entity player )
 {
+	if ( !IsValid( file.evacDropship ) || !IsValid( file.currentEvacNode ) )
+		return
+
 	svGlobal.levelEnt.EndSignal( "GameStateChanged" )
 	file.evacDropship.EndSignal( "OnDestroy" )
 	
@@ -275,7 +278,9 @@ void function Evac( int evacTeam, float initialWait, float arrivalTime, float wa
 	dropship.EndSignal( "OnDestroy" )
 	OnThreadEnd( function() : ( evacTeam, completionCallback, dropship ) 
 	{
-		if ( "evacTrigger" in dropship.s )
+		Spectator_ClearCustomSpectatorFunc()
+
+		if ( IsValid( dropship ) && "evacTrigger" in dropship.s && IsValid( dropship.s.evacTrigger ) )
 			dropship.s.evacTrigger.Destroy()
 		
 		// this should be for both teams
@@ -488,8 +493,11 @@ void function AddPlayerToEvacDropship( entity dropship, entity player )
 
 	UpdatePlayerStat( player, "misc_stats", "evacsAttempted" )
 
-    // need to cancel if the dropship dies
-    dropship.EndSignal( "OnDeath", "OnDestroy" )
+	// need to cancel if the dropship dies or player dies/disconnects
+	dropship.EndSignal( "OnDeath" )
+	dropship.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDeath" )
 
 	player.SetInvulnerable()
 	player.UnforceCrouch()
@@ -506,6 +514,9 @@ void function AddPlayerToEvacDropship( entity dropship, entity player )
 	// should play SHIFTER_START_SOUND_1P when they actually arrive in the ship i think, unsure how this is supposed to be done
 	PlayPhaseShiftDisappearFX( player )
 	FirstPersonSequence( fp, player, dropship )
+
+	if ( !IsValid( player ) || !IsValid( dropship ) )
+		return
 	
 	FirstPersonSequenceStruct idleFp
 	idleFp.firstPersonAnimIdle = EVAC_IDLE_ANIMS_1P[ slot ]

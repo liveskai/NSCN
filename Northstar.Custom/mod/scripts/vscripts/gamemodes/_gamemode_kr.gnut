@@ -63,6 +63,13 @@ void function PlayerKillrace( entity player, float raceTime )
 	file.currentRacer = player
 	int oldMaxHealth = player.GetMaxHealth()
 
+	OnThreadEnd(
+		function() : ()
+		{
+			thread KillraceSpawnThink() // go to spawn next flag
+		}
+	)
+
 	player.SetMaxHealth( oldMaxHealth * 10 )
 	player.SetHealth( player.GetMaxHealth() )
 	
@@ -74,26 +81,29 @@ void function PlayerKillrace( entity player, float raceTime )
 		Remote_CallFunction_NonReplay( otherPlayer, "ServerCallback_NewKillRacer", player.GetEncodedEHandle(), Time() + raceTime )
 	
 	float raceEnd = Time() + raceTime
-	while ( raceEnd > Time() && IsAlive( player ) )
+	while ( raceEnd > Time() && IsValid( player ) && IsAlive( player ) )
 		WaitFrame()
 		
-	player.SetPlayerNetTime( "killRaceTime", 0.0 )
-	player.SetMaxHealth( oldMaxHealth )
-	
-	foreach ( entity weapon in player.GetMainWeapons() )
-		foreach ( string mod in GetWeaponBurnMods( weapon.GetWeaponClassName() ) )
-			weapon.RemoveMod( mod )
-	
-	foreach ( entity otherPlayer in GetPlayerArray() )
-		Remote_CallFunction_NonReplay( otherPlayer, "ServerCallback_EndKillrace", player.GetEncodedEHandle(), file.currentKillraceScore )
-	
-	if ( GameRules_GetTeamScore( player.GetTeam() ) < file.currentKillraceScore ) 
+	if ( IsValid( player ) )
 	{
-		GameRules_SetTeamScore( player.GetTeam(), file.currentKillraceScore )
-		player.SetPlayerGameStat( PGS_ASSAULT_SCORE, file.currentKillraceScore )
+		player.SetPlayerNetTime( "killRaceTime", 0.0 )
+		player.SetMaxHealth( oldMaxHealth )
+		if ( IsAlive( player ) && player.GetHealth() > oldMaxHealth )
+			player.SetHealth( oldMaxHealth )
+		
+		foreach ( entity weapon in player.GetMainWeapons() )
+			foreach ( string mod in GetWeaponBurnMods( weapon.GetWeaponClassName() ) )
+				weapon.RemoveMod( mod )
+		
+		foreach ( entity otherPlayer in GetPlayerArray() )
+			Remote_CallFunction_NonReplay( otherPlayer, "ServerCallback_EndKillrace", player.GetEncodedEHandle(), file.currentKillraceScore )
+		
+		if ( GameRules_GetTeamScore( player.GetTeam() ) < file.currentKillraceScore ) 
+		{
+			GameRules_SetTeamScore( player.GetTeam(), file.currentKillraceScore )
+			player.SetPlayerGameStat( PGS_ASSAULT_SCORE, file.currentKillraceScore )
+		}
 	}
-	
-	thread KillraceSpawnThink() // go to spawn next flag
 }
 
 void function StartKillraceSpawnThink()
@@ -110,7 +120,16 @@ void function KillraceSpawnThink()
 	while ( time + 20.0 > Time() && file.currentHighestKillraceAmount < 25 )
 		WaitFrame()
 	
-	vector spawnpos = file.flagSpawnPoints[ RandomInt( file.flagSpawnPoints.len() ) ]
+	vector spawnpos
+	if ( file.flagSpawnPoints.len() > 0 )
+		spawnpos = file.flagSpawnPoints[ RandomInt( file.flagSpawnPoints.len() ) ]
+	else
+	{
+		array<entity> pilotSpawns = SpawnPoints_GetPilot()
+		if ( pilotSpawns.len() == 0 )
+			return
+		spawnpos = pilotSpawns[ RandomInt( pilotSpawns.len() ) ].GetOrigin()
+	}
 	foreach ( entity player in GetPlayerArray() )
 		Remote_CallFunction_NonReplay( player, "ServerCallback_FlagSpawnIncoming", spawnpos.x, spawnpos.y, spawnpos.z, Time() + 15 )
 		

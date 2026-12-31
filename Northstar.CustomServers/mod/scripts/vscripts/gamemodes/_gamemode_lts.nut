@@ -96,12 +96,15 @@ void function WaitForThirtySecondsLeftThreaded()
 
 void function RefreshThirtySecondWallhackHighlight( entity player, entity titan )
 {
+	if ( !IsValid( player ) )
+		return
+
 	if ( TimeSpentInCurrentState() < expect float ( GetServerVar( "roundEndTime" ) ) - 30.0 )
 		return
 		
 	Highlight_SetEnemyHighlight( player, "enemy_sonar" ) // i think this needs a different effect, this works for now tho
 		
-	if ( player.GetPetTitan() != null )
+	if ( IsValid( player.GetPetTitan() ) )
 		Highlight_SetEnemyHighlight( player.GetPetTitan(), "enemy_sonar" )
 }
 
@@ -115,16 +118,19 @@ int function CheckTitanHealthForDraw()
 	
 	foreach ( entity titan in GetTitanArray() )
 	{
+		entity soul = titan.GetTitanSoul()
+		bool isDoomed = IsValid( soul ) && soul.IsDoomed()
+
 		if ( titan.GetTeam() == TEAM_MILITIA )
 		{
 			// doomed is counted as 0 health
-			militiaHealth += titan.GetTitanSoul().IsDoomed() ? 0.0 : GetHealthFrac( titan )
+			militiaHealth += isDoomed ? 0.0 : GetHealthFrac( titan )
 			militiaTitans++
 		}
 		else
 		{
 			// doomed is counted as 0 health in this
-			imcHealth += titan.GetTitanSoul().IsDoomed() ? 0.0 : GetHealthFrac( titan )
+			imcHealth += isDoomed ? 0.0 : GetHealthFrac( titan )
 			imcTitans++
 		}
 	}

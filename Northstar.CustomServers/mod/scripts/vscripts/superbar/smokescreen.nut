@@ -50,6 +50,7 @@ struct SmokescreenFXStruct
 	vector maxs 	// approx maxs of all fx relative to center
 	float radius	// approx radius of all fx relative to center
 	array<vector> fxWorldPositions
+	array<entity> fxEntities
 	int ownerTeam = TEAM_ANY
 }
 
@@ -253,20 +254,55 @@ entity function Smokescreen_CreateTraceBlockerVol( SmokescreenStruct smokescreen
 	return traceBlockerVol
 }
 
+const float SMOKESCREEN_FX_OVERLAP_DIST_SQR = 160.0 * 160.0
+const int SMOKESCREEN_FX_MAX_OVERLAP = 2
+
 array<entity> function SmokescreenFX( SmokescreenStruct smokescreen, SmokescreenFXStruct fxInfo )
 {
-	array<entity> fxEntities
-
+	array<vector> positionsToSpawn
 	foreach ( position in fxInfo.fxWorldPositions )
+	{
+		int overlappingClouds = 0
+		foreach ( existingFX in file.allSmokescreenFX )
+		{
+			if ( existingFX == fxInfo )
+				continue
+
+			foreach ( existingEnt in existingFX.fxEntities )
+			{
+				if ( !IsValid( existingEnt ) )
+					continue
+
+				if ( DistanceSqr( position, existingEnt.GetOrigin() ) < SMOKESCREEN_FX_OVERLAP_DIST_SQR )
+				{
+					overlappingClouds++
+					break
+				}
+			}
+
+			if ( overlappingClouds >= SMOKESCREEN_FX_MAX_OVERLAP )
+				break
+		}
+
+		if ( overlappingClouds < SMOKESCREEN_FX_MAX_OVERLAP )
+			positionsToSpawn.append( position )
+	}
+
+	if ( positionsToSpawn.len() == 0 && fxInfo.fxWorldPositions.len() > 0 )
+		positionsToSpawn.append( fxInfo.fxWorldPositions[0] )
+
+	array<entity> fxEntities
+	int fxID = GetParticleSystemIndex( smokescreen.smokescreenFX )
+	vector angles = ( smokescreen.fxUseWeaponOrProjectileAngles && IsValid( smokescreen.weaponOrProjectile ) ) ? smokescreen.weaponOrProjectile.GetAngles() : <0.0, 0.0, 0.0>
+	float fxLife = smokescreen.lifetime
+
+	foreach ( position in positionsToSpawn )
 	{
 #if DEV
 		if ( SMOKESCREEN_DEBUG )
 			DebugDrawCircle( position, <0.0, 0.0, 0.0>, smokescreen.fxXYRadius, 0, 0, 255, true, smokescreen.lifetime )
 #endif
-		int fxID = GetParticleSystemIndex( smokescreen.smokescreenFX )
-		vector angles = smokescreen.fxUseWeaponOrProjectileAngles ? smokescreen.weaponOrProjectile.GetAngles() : <0.0, 0.0, 0.0>
 		entity fxEnt = StartParticleEffectInWorld_ReturnEntity( fxID, position, angles )
-		float fxLife = smokescreen.lifetime
 
 		EffectSetControlPointVector( fxEnt, 1, <fxLife, 0.0, 0.0> )
 
@@ -276,6 +312,7 @@ array<entity> function SmokescreenFX( SmokescreenStruct smokescreen, Smokescreen
 		fxEntities.append( fxEnt )
 	}
 
+	fxInfo.fxEntities = fxEntities
 	return fxEntities
 }
 

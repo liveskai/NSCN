@@ -318,7 +318,7 @@ void function TripleThreatGrenade_DamagedPlayerOrNPC( entity ent, var damageInfo
 
 	vector normal = Vector( 0, 0, 1 )
 	entity inflictor = DamageInfo_GetInflictor( damageInfo )
-	if ( IsValid( inflictor.s ) )
+	if ( IsValid( inflictor ) )
 	{
 		if ( "collisionNormal" in inflictor.s )
 			normal = expect vector( inflictor.s.collisionNormal )
@@ -521,10 +521,12 @@ function ShotgunBlast( entity weapon, vector pos, vector dir, int numBlasts, int
 	}
 
 	//JFS - Bug 198500
-	Assert( maxAngle > 0.0, "JFS returning out at this instance. We need to investigate when a valid mp_titanweapon_laser_lite weapon returns 0 spread")
-	if ( maxAngle == 0.0 )
+	if ( maxAngle <= 0.0 )
 		return
 
+	#if SERVER && MP
+		int previousVolley = CombatLog_OnWeaponFire( weapon, null )
+	#endif
 	array<VisibleEntityInCone> results = FindVisibleEntitiesInCone( pos, dir, maxDistance, (maxAngle * 1.1), ignoredEntities, traceMask, visConeFlags, antilagPlayer, weapon )
 	foreach ( result in results )
 	{
@@ -537,6 +539,9 @@ function ShotgunBlast( entity weapon, vector pos, vector dir, int numBlasts, int
 			break
 	}
 
+	#if SERVER && MP
+		CombatLog_EndVolley( weapon, previousVolley )
+	#endif
 	//Something in the TakeDamage above is triggering the weapon owner to become invalid.
 	owner = weapon.GetWeaponOwner()
 	if ( !IsValid( owner ) )
@@ -644,6 +649,10 @@ int function FireGenericBoltWithDrop( entity weapon, WeaponPrimaryAttackParams a
 	entity bolt = weapon.FireWeaponBolt( attackParams.pos, attackParams.dir, PROJ_SPEED_SCALE, damageFlags, damageFlags, isPlayerFired, 0 )
 	if ( bolt != null )
 	{
+		#if SERVER && MP
+			if ( isPlayerFired )
+				CombatLog_OnWeaponFire( weapon, bolt )
+		#endif
 		bolt.kv.gravity = PROJ_GRAVITY
 		bolt.kv.rendercolor = "0 0 0"
 		bolt.kv.renderamt = 0
@@ -662,6 +671,9 @@ var function OnWeaponPrimaryAttack_EPG( entity weapon, WeaponPrimaryAttackParams
 	entity missile = weapon.FireWeaponMissile( attackParams.pos, attackParams.dir, 1, damageTypes.largeCaliberExp, damageTypes.largeCaliberExp, false, PROJECTILE_NOT_PREDICTED )
 	if ( missile )
 	{
+		#if SERVER && MP
+			CombatLog_OnWeaponFire( weapon, missile )
+		#endif
 		EmitSoundOnEntity( missile, "Weapon_Sidwinder_Projectile" )
 		missile.InitMissileForRandomDriftFromWeaponSettings( attackParams.pos, attackParams.dir )
 	}
@@ -690,6 +702,9 @@ var function OnWeaponPrimaryAttack_GenericMissile_Player( entity weapon, WeaponP
 		entity missile = weapon.FireWeaponMissile( attackParams.pos, attackParams.dir, 1.0, weapon.GetWeaponDamageFlags(), weapon.GetWeaponDamageFlags(), false, PROJECTILE_PREDICTED )
 		if ( missile )
 		{
+			#if SERVER && MP
+				CombatLog_OnWeaponFire( weapon, missile )
+			#endif
 			missile.InitMissileForRandomDriftFromWeaponSettings( attackParams.pos, attackParams.dir )
 		}
 	}
@@ -2423,6 +2438,8 @@ bool function PROTO_FlakCannon_HasNearbyEnemies( vector origin, int team, float 
 void function GiveEMPStunStatusEffects( entity ent, float duration, float fadeoutDuration = 0.5, float slowTurn = EMP_SEVERITY_SLOWTURN, float slowMove = EMP_SEVERITY_SLOWMOVE)
 {
 	entity target = ent.IsTitan() ? ent.GetTitanSoul() : ent
+	if ( !IsValid( target ) )
+		return
 	int slowEffect = StatusEffect_AddTimed( target, eStatusEffect.turn_slow, slowTurn, duration, fadeoutDuration )
 	int turnEffect = StatusEffect_AddTimed( target, eStatusEffect.move_slow, slowMove, duration, fadeoutDuration )
 
@@ -2871,6 +2888,20 @@ array<entity> function GetPlayerWeapons( entity player, array<string> excludeNam
 	return weapons
 }
 
+TraceResults function WeaponAttackWave_TraceIgnoreActors( vector traceStart, vector traceEnd, array ignoreArray )
+{
+	array localIgnore = clone ignoreArray
+	TraceResults trace = TraceLine( traceStart, traceEnd, localIgnore, TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_BLOCK_WEAPONS )
+	int maxRetries = 8
+	while ( trace.fraction < 1.0 && IsValid( trace.hitEnt ) && ( trace.hitEnt.IsPlayer() || trace.hitEnt.IsNPC() ) && maxRetries > 0 )
+	{
+		localIgnore.append( trace.hitEnt )
+		trace = TraceLine( traceStart, traceEnd, localIgnore, TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_BLOCK_WEAPONS )
+		maxRetries--
+	}
+	return trace
+}
+
 void function WeaponAttackWave( entity ent, int projectileCount, entity inflictor, vector pos, vector dir, bool functionref( entity, int, entity, entity, vector, vector, int ) waveFunc )
 {
 	ent.EndSignal( "OnDestroy" )
@@ -2885,6 +2916,7 @@ void function WeaponAttackWave( entity ent, int projectileCount, entity inflicto
 	array<vector> positions = []
 	vector lastDownPos
 	bool firstTrace = true
+	const float WAVE_STEP_INTERVAL = 0.049 // Lower bound only: server scripts run at script_server_fps (10 by default), so steps take 0.1 s as in vanilla
 
 	dir = <dir.x, dir.y, 0.0>
 	dir = Normalize( dir )
@@ -2911,6 +2943,9 @@ void function WeaponAttackWave( entity ent, int projectileCount, entity inflicto
 		damageNearValueTitanArmor = weapon.GetWeaponSettingInt( eWeaponVar.damage_near_value_titanarmor )
 	}
 
+	if ( !IsValid( owner ) )
+		return
+
 	owner.EndSignal( "OnDestroy" )
 
 	for ( int i = 0; i < maxCount; i++ )
@@ -2919,7 +2954,7 @@ void function WeaponAttackWave( entity ent, int projectileCount, entity inflicto
 
 		vector traceStart = pos
 		vector traceEndUnder = newPos
-		vector traceEndOver = newPos
+		vector traceEndOver = <newPos.x, newPos.y, traceStart.z + step * 0.57735056839> // Allow climbing uphill slopes/curbs even on segment 0
 
 		if ( !firstTrace )
 		{
@@ -2938,22 +2973,34 @@ void function WeaponAttackWave( entity ent, int projectileCount, entity inflicto
 			if ( vortexWeapon && vortexWeapon.GetWeaponClassName() == "mp_titanweapon_vortex_shield" )
 				VortexDrainedByImpact( vortexWeapon, weapon, projectile, null ) // drain the vortex shield
 			else if ( IsVortexSphere( vortexHit.vortex ) )
+			{
+				#if SERVER && MP
+					if ( CombatLog_IsEnabled() )
+					{
+						string waveWep = IsValid( weapon ) ? weapon.GetWeaponClassName() : ( IsValid( projectile ) ? projectile.ProjectileGetWeaponClassName() : "" )
+						int waveSrcId = IsValid( weapon ) ? weapon.GetDamageSourceID() : ( IsValid( projectile ) ? projectile.ProjectileGetDamageSourceID() : 0 )
+						CombatLog_OnBarrierDamage( vortexHit.vortex, owner, float( damageNearValueTitanArmor ), waveWep, waveSrcId, vortexHit.hitPos, "barrier_wave" )
+					}
+				#endif
 				VortexSphereDrainHealthForDamage( vortexHit.vortex, damageNearValueTitanArmor )
+			}
 
-			WaitFrame()
+			wait WAVE_STEP_INTERVAL
 			continue
 		}
 
 		//DebugDrawLine( traceStart, traceEndUnder, 0, 255, 0, true, 25.0 )
 		array ignoreArray = []
-		if ( IsValid( inflictor ) && inflictor.GetOwner() != null )
+		if ( IsValid( owner ) )
+			ignoreArray.append( owner )
+		if ( IsValid( inflictor ) && inflictor.GetOwner() != null && inflictor.GetOwner() != owner )
 			ignoreArray.append( inflictor.GetOwner() )
 
-		TraceResults forwardTrace = TraceLine( traceStart, traceEndUnder, ignoreArray, TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_BLOCK_WEAPONS )
+		TraceResults forwardTrace = WeaponAttackWave_TraceIgnoreActors( traceStart, traceEndUnder, ignoreArray )
 		if ( forwardTrace.fraction == 1.0 )
 		{
 			//DebugDrawLine( forwardTrace.endPos, forwardTrace.endPos + <0.0, 0.0, -1000.0>, 255, 0, 0, true, 25.0 )
-			TraceResults downTrace = TraceLine( forwardTrace.endPos, forwardTrace.endPos + <0.0, 0.0, -1000.0>, ignoreArray, TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_BLOCK_WEAPONS )
+			TraceResults downTrace = WeaponAttackWave_TraceIgnoreActors( forwardTrace.endPos, forwardTrace.endPos + <0.0, 0.0, -1000.0>, ignoreArray )
 			if ( downTrace.fraction == 1.0 )
 				break
 
@@ -2967,7 +3014,7 @@ void function WeaponAttackWave( entity ent, int projectileCount, entity inflicto
 			lastDownPos = downTrace.endPos
 			pos = forwardTrace.endPos
 
-			WaitFrame()
+			wait WAVE_STEP_INTERVAL
 			continue
 		}
 		else
@@ -2976,19 +3023,19 @@ void function WeaponAttackWave( entity ent, int projectileCount, entity inflicto
 				break;
 		}
 
-		TraceResults upwardTrace = TraceLine( traceStart, traceEndOver, ignoreArray, TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_BLOCK_WEAPONS )
+		TraceResults upwardTrace = WeaponAttackWave_TraceIgnoreActors( traceStart, traceEndOver, ignoreArray )
 		//DebugDrawLine( traceStart, traceEndOver, 0, 0, 255, true, 25.0 )
 		if ( upwardTrace.fraction < 1.0 )
 		{
 			if ( IsValid( upwardTrace.hitEnt ) )
 			{
-				if ( upwardTrace.hitEnt.IsWorld() || upwardTrace.hitEnt.IsPlayer() || upwardTrace.hitEnt.IsNPC() )
+				if ( upwardTrace.hitEnt.IsWorld() )
 					break
 			}
 		}
 		else
 		{
-			TraceResults downTrace = TraceLine( upwardTrace.endPos, upwardTrace.endPos + <0.0, 0.0, -1000.0>, ignoreArray, TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_BLOCK_WEAPONS )
+			TraceResults downTrace = WeaponAttackWave_TraceIgnoreActors( upwardTrace.endPos, upwardTrace.endPos + <0.0, 0.0, -1000.0>, ignoreArray )
 			if ( downTrace.fraction == 1.0 )
 				break
 
@@ -3000,10 +3047,10 @@ void function WeaponAttackWave( entity ent, int projectileCount, entity inflicto
 				return
 
 			lastDownPos = downTrace.endPos
-			pos = forwardTrace.endPos
+			pos = upwardTrace.endPos
 		}
 
-		WaitFrame()
+		wait WAVE_STEP_INTERVAL
 	}
 }
 
@@ -3399,16 +3446,20 @@ function EMP_FX( asset effect, entity ent, string tag, float duration )
 
 function EMPGrenade_AffectsShield( entity titan, damageInfo )
 {
-	int shieldHealth = titan.GetTitanSoul().GetShieldHealth()
-	int shieldDamage = int( titan.GetTitanSoul().GetShieldHealthMax() * 0.5 )
+	entity soul = titan.GetTitanSoul()
+	if ( !IsValid( soul ) )
+		return
 
-	titan.GetTitanSoul().SetShieldHealth( maxint( 0, shieldHealth - shieldDamage ) )
+	int shieldHealth = soul.GetShieldHealth()
+	int shieldDamage = int( soul.GetShieldHealthMax() * 0.5 )
+
+	soul.SetShieldHealth( maxint( 0, shieldHealth - shieldDamage ) )
 
 	// attacker took down titan shields
-	if ( shieldHealth && !titan.GetTitanSoul().GetShieldHealth() )
+	if ( shieldHealth && !soul.GetShieldHealth() )
 	{
 		entity attacker = DamageInfo_GetAttacker( damageInfo )
-		if ( attacker && attacker.IsPlayer() )
+		if ( IsValid( attacker ) && attacker.IsPlayer() )
 			EmitSoundOnEntityOnlyToPlayer( attacker, attacker, "titan_energyshield_down" )
 	}
 }
@@ -3869,6 +3920,7 @@ void function PlayerUsedOffhand( entity player, entity offhandWeapon )
 					}
 					PIN_PlayerAbility( player, category, weaponName, {}, duration )
 				}
+				CombatLog_OnOffhandUsed( player, offhandWeapon, index )
 			#endif
 		#endif // SERVER
 

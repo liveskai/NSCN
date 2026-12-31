@@ -62,9 +62,9 @@ resource/ui/menus/main.menu
 			auto_wide_tocontents 1
 			auto_tall_tocontents 1
 			labelText "#TRIAL_MODE"
-			font DefaultBold_65
+			font DefaultBold_38
 			visible 1
-			fgcolor_override "254 184 0 255"
+			fgcolor_override "254 20 37 255"
 
 			pin_to_sibling TitleRui
 			pin_corner_to_sibling TOP_RIGHT
@@ -135,7 +135,7 @@ resource/ui/menus/main.menu
 			textAlignment east
 			allcaps 0
 			visible 1
-			fgcolor_override "101 109 208 255"
+			fgcolor_override "254 20 37 255"
 			pin_to_sibling VersionDisplay
 			pin_corner_to_sibling TOP_LEFT
 			pin_to_sibling_corner TOP_LEFT

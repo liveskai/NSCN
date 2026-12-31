@@ -223,7 +223,7 @@ bool function PlayerHitGear( entity npc, var damageInfo, int hitGroup )
 {
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
 
-	if ( !attacker.IsPlayer() )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() )
 		return false
 
 	if ( hitGroup != HITGROUP_GEAR )

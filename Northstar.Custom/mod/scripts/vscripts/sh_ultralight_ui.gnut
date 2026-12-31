@@ -1,0 +1,36 @@
+#if UI
+global function UltralightUi_UiInit
+
+void function UltralightUi_UiInit()
+{
+	thread UiVm_WatchGameMenu()
+}
+
+// Report whether a real game menu (pause menu, settings, dialogs) is open. The overlay hides a server-originated
+// page and takes its input away meanwhile, so a server can never cover or block the game's own menus. The lobby
+// menu is the lobby itself, not an overlay over gameplay, so it does not count.
+bool function UiVm_IsGameMenuOpen()
+{
+	if ( uiGlobal.activeMenu == null )
+		return false
+	if ( IsConnected() && IsLobby() && uiGlobal.activeMenu == GetMenu( "LobbyMenu" ) )
+		return false
+	return true
+}
+
+void function UiVm_WatchGameMenu()
+{
+	bool last = false
+	NSUiSetGameMenuOpen( false )
+	while ( true )
+	{
+		bool open = UiVm_IsGameMenuOpen()
+		if ( open != last )
+		{
+			last = open
+			NSUiSetGameMenuOpen( open )
+		}
+		WaitFrame()
+	}
+}
+#endif // UI

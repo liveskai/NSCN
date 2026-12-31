@@ -29,10 +29,16 @@ void function BobMap_EntitiesDidLoad()
 
 void function MovingPlatformThink()
 {
+	if ( !IsValid( file.platformMover ) || file.platformMoverNodes.len() == 0 )
+		return
+
+	file.platformMover.EndSignal( "OnDestroy" )
+
 	int currentNodeIdx = 0
 	while ( true )
 	{
 		file.platformMover.SetOrigin( file.platformMoverNodes[ currentNodeIdx % file.platformMoverNodes.len() ].GetOrigin() )
 		file.platformMover.MoveTo( file.platformMoverNodes[ ++currentNodeIdx % file.platformMoverNodes.len() ].GetOrigin(), PLATFORM_TRAVEL_TIME, 0, 0 )
+		wait PLATFORM_TRAVEL_TIME
 	}
 }

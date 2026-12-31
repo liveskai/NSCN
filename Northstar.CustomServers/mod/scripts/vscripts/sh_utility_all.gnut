@@ -396,7 +396,8 @@ float function RoundToNearestMultiplier( float value, float multiplier )
 
 function DevEverythingUnlocked()
 {
-	return EverythingUnlockedConVarEnabled()
+	// Disabled in NorthstarCN v2.0: unlocks and progression are driven by Polaris2 pdata.
+	return false
 }
 
 

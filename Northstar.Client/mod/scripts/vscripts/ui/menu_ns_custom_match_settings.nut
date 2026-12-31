@@ -62,6 +62,9 @@ void function OnNorthstarCustomMatchSettingsMenuOpened()
 	int i = 0;
 	foreach ( CustomMatchSettingContainer setting in GetPrivateMatchCustomSettingsForCategory( file.currentCategory ) )
 	{
+		if ( i >= buttons.len() || i >= textPanels.len() )
+			break
+
 		Hud_SetEnabled( buttons[ i ], true )
 		Hud_SetVisible( buttons[ i ], true )
 		Hud_SetText( buttons[ i ], setting.localizedName )
@@ -87,7 +90,8 @@ void function OnNorthstarCustomMatchSettingsMenuOpened()
 			int enumIndex = int ( max( 0, setting.enumValues.find( playlistVar ) ) )
 			
 			file.enumRealValues[ int( Hud_GetScriptID( textPanels[ i ] ) ) ] <- enumIndex
-			Hud_SetText( textPanels[ i ], setting.enumNames[ enumIndex ] )
+			if ( enumIndex >= 0 && enumIndex < setting.enumNames.len() )
+				Hud_SetText( textPanels[ i ], setting.enumNames[ enumIndex ] )
 		}
 		else
 			Hud_SetText( textPanels[ i ], playlistVar )
@@ -98,29 +102,45 @@ void function OnNorthstarCustomMatchSettingsMenuOpened()
 
 void function OnSettingButtonPressed( var button )
 {
-	CustomMatchSettingContainer setting = GetPrivateMatchCustomSettingsForCategory( file.currentCategory )[ int( Hud_GetScriptID( button ) ) ]
-	var textPanel = GetElementsByClassname( GetMenu( "CustomMatchSettingsMenu" ), "MatchSettingTextEntry" )[ int( Hud_GetScriptID( button ) ) ]
+	int scriptId = int( Hud_GetScriptID( button ) )
+	array<CustomMatchSettingContainer> settings = GetPrivateMatchCustomSettingsForCategory( file.currentCategory )
+	array<var> textPanels = GetElementsByClassname( GetMenu( "CustomMatchSettingsMenu" ), "MatchSettingTextEntry" )
+	if ( scriptId < 0 || scriptId >= settings.len() || scriptId >= textPanels.len() )
+		return
+
+	CustomMatchSettingContainer setting = settings[ scriptId ]
+	var textPanel = textPanels[ scriptId ]
 	
 	if ( setting.isEnumSetting )
 	{
 		string selectionVal = Hud_GetDialogListSelectionValue( button )
 		if ( selectionVal == "main" )
 			return
+
+		if ( setting.enumValues.len() == 0 || setting.enumNames.len() == 0 || !( scriptId in file.enumRealValues ) )
+		{
+			Hud_SetDialogListSelectionValue( button, "main" )
+			return
+		}
 						
-		int enumVal = file.enumRealValues[ int( Hud_GetScriptID( button ) ) ]
+		int enumVal = file.enumRealValues[ scriptId ]
 		if ( selectionVal == "next" ) // enum val += 1
 			 enumVal = ( enumVal + 1 ) % setting.enumValues.len()
 		else // enum val -= 1
 		{
 			enumVal--
-			if ( enumVal == -1 )
+			if ( enumVal < 0 || enumVal >= setting.enumValues.len() )
 				enumVal = setting.enumValues.len() - 1
 		}
 		
-		file.enumRealValues[ int( Hud_GetScriptID( button ) ) ] = enumVal
-		Hud_SetText( textPanel, setting.enumNames[ enumVal ] )
+		file.enumRealValues[ scriptId ] = enumVal
+		if ( enumVal >= 0 && enumVal < setting.enumNames.len() )
+			Hud_SetText( textPanel, setting.enumNames[ enumVal ] )
 		
-		ClientCommand( "PrivateMatchSetPlaylistVarOverride " + setting.playlistVar + " " + setting.enumValues[ enumVal ] )
+		string playlistVar = SanitizePrivateMatchCommandArg( setting.playlistVar )
+		string enumValue = SanitizePrivateMatchCommandArg( setting.enumValues[ enumVal ] )
+		if ( playlistVar != "" )
+			ClientCommand( "PrivateMatchSetPlaylistVarOverride \"" + playlistVar + "\" \"" + enumValue + "\"" )
 	}
 	else
 	{
@@ -131,11 +151,34 @@ void function OnSettingButtonPressed( var button )
 	Hud_SetDialogListSelectionValue( button, "main" )
 }
 
+string function SanitizePrivateMatchCommandArg( string raw )
+{
+	string clean = ""
+	for ( int i = 0; i < raw.len(); i++ )
+	{
+		string ch = raw.slice( i, i + 1 )
+		if ( ch == ";" || ch == "\"" || ch == "\r" || ch == "\n" )
+			continue
+		clean += ch
+	}
+	return clean
+}
+
 void function SendTextPanelChanges( var textPanel ) 
 {
-	CustomMatchSettingContainer setting = GetPrivateMatchCustomSettingsForCategory( file.currentCategory )[ int( Hud_GetScriptID( textPanel ) ) ]
+	int scriptId = int( Hud_GetScriptID( textPanel ) )
+	array<CustomMatchSettingContainer> settings = GetPrivateMatchCustomSettingsForCategory( file.currentCategory )
+	if ( scriptId < 0 || scriptId >= settings.len() )
+		return
+
+	CustomMatchSettingContainer setting = settings[ scriptId ]
 	
 	// enums don't need to do this
 	if ( !setting.isEnumSetting )
-		ClientCommand( "PrivateMatchSetPlaylistVarOverride " + setting.playlistVar + " " + Hud_GetUTF8Text( textPanel ) )
+	{
+		string playlistVar = SanitizePrivateMatchCommandArg( setting.playlistVar )
+		string value = SanitizePrivateMatchCommandArg( Hud_GetUTF8Text( textPanel ) )
+		if ( playlistVar != "" )
+			ClientCommand( "PrivateMatchSetPlaylistVarOverride \"" + playlistVar + "\" \"" + value + "\"" )
+	}
 }

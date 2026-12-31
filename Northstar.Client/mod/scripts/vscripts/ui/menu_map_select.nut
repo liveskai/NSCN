@@ -176,7 +176,10 @@ void function MapButton_Activate( var button )
 		return
 
 	int mapID = int( Hud_GetScriptID(  button  ) )
-	string mapName = file.mapsArrayFiltered[ mapID + file.scrollOffset * 3 ]
+	int idx = mapID + file.scrollOffset * 3
+	if ( idx < 0 || idx >= file.mapsArrayFiltered.len() )
+		return
+	string mapName = file.mapsArrayFiltered[ idx ]
 	
 	if ( IsLocked( mapName ) )
 		return
@@ -191,7 +194,10 @@ void function MapButton_Activate( var button )
 void function MapButton_Focus( var button )
 {
 	int mapID = int( Hud_GetScriptID(  button  ) )
-	string mapName = file.mapsArrayFiltered[ mapID + file.scrollOffset * 3 ]
+	int idx = mapID + file.scrollOffset * 3
+	if ( idx < 0 || idx >= file.mapsArrayFiltered.len() )
+		return
+	string mapName = file.mapsArrayFiltered[ idx ]
 	
 	file.lastSelectedID = mapID
 	
@@ -364,6 +370,11 @@ void function SliderBarUpdate()
 	float maxHeight = 582.0  * (GetScreenSize()[1] / 1080.0)
 	float maxYPos = minYPos - (maxHeight - Hud_GetHeight( sliderPanel ))
 	float useableSpace = ( maxHeight - Hud_GetHeight( sliderPanel ))
+	if ( useableSpace <= 0.0 )
+	{
+		FlushMouseDeltaBuffer()
+		return
+	}
 
 	float jump = minYPos - ( useableSpace / (  file.mapsArrayFiltered.len() / 3 + 1 ))
 
@@ -398,7 +409,7 @@ void function UpdateListSliderHeight()
 	float maxHeight = 582.0 * (GetScreenSize()[1] / 1080.0)
 	float minHeight = 80.0 * (GetScreenSize()[1] / 1080.0)
 
-	float height = maxHeight * ( float( BUTTONS_PER_PAGE ) / maps )
+	float height = maps > 0.0 ? ( maxHeight * ( float( BUTTONS_PER_PAGE ) / maps ) ) : maxHeight
 
 	if ( height > maxHeight ) height = maxHeight
 	if ( height < minHeight ) height = minHeight
@@ -427,7 +438,9 @@ void function UpdateListSliderPosition()
 	float minYPos = -42.0 * (GetScreenSize()[1] / 1080.0)
 	float useableSpace = (582.0 * (GetScreenSize()[1] / 1080.0) - Hud_GetHeight( sliderPanel ))
 
-	float jump = minYPos - ( useableSpace / ( maps - float( BUTTONS_PER_PAGE ) ) * file.scrollOffset )
+	float jump = minYPos
+	if ( maps > float( BUTTONS_PER_PAGE ) && useableSpace > 0.0 )
+		jump = minYPos - ( useableSpace / ( maps - float( BUTTONS_PER_PAGE ) ) * file.scrollOffset )
 
 	//jump = jump * (GetScreenSize()[1] / 1080.0)
 

@@ -342,12 +342,21 @@ void function ShowRUIHUD( entity cockpit )
 #if MP
 void function DisplayFrontierRank( bool isFirstBoot = true )
 {
-	GetLocalClientPlayer().Signal( "DisplayFrontierRank" )
-	GetLocalClientPlayer().EndSignal( "DisplayFrontierRank" )
+	entity localPlayer = GetLocalClientPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
+
+	localPlayer.Signal( "DisplayFrontierRank" )
+	localPlayer.EndSignal( "DisplayFrontierRank" )
+	localPlayer.EndSignal( "OnDestroy" )
 
 	wait 2.0
 
-	TitanLoadoutDef titanLoadout = GetTitanLoadoutFromPersistentData( GetLocalClientPlayer(), GetPersistentSpawnLoadoutIndex( GetLocalClientPlayer(), "titan" ) )
+	localPlayer = GetLocalClientPlayer()
+	if ( !IsValid( localPlayer ) || file.cockpitAdditionalRui == null )
+		return
+
+	TitanLoadoutDef titanLoadout = GetTitanLoadoutFromPersistentData( localPlayer, GetPersistentSpawnLoadoutIndex( localPlayer, "titan" ) )
 	string titanClass = titanLoadout.titanClass
 
 	array<ItemDisplayData> titanUpgrades = FD_GetUpgradesForTitanClass( titanClass )
@@ -357,7 +366,7 @@ void function DisplayFrontierRank( bool isFirstBoot = true )
 		RuiSetImage( file.cockpitAdditionalRui, "upgradeIcon" + (index + 1), item.image )
 		RuiSetString( file.cockpitAdditionalRui, "upgradeName" + (index + 1), item.name )
 
-		if ( !IsSubItemLocked( GetLocalClientPlayer(), item.ref, item.parentRef ) )
+		if ( !IsSubItemLocked( localPlayer, item.ref, item.parentRef ) )
 			maxActiveIndex++
 	}
 
@@ -371,11 +380,11 @@ void function DisplayFrontierRank( bool isFirstBoot = true )
 
 	RuiSetBool( file.cockpitAdditionalRui, "isFirstBoot", firstBootDisplay )
 	RuiSetImage( file.cockpitAdditionalRui, "titanIcon", GetIconForTitanClass( titanClass ) )
-	RuiSetInt( file.cockpitAdditionalRui, "titanRank", FD_TitanGetLevel( GetLocalClientPlayer(), titanClass ) )
+	RuiSetInt( file.cockpitAdditionalRui, "titanRank", FD_TitanGetLevel( localPlayer, titanClass ) )
 	RuiSetInt( file.cockpitAdditionalRui, "maxActiveIndex", maxActiveIndex )
 	RuiSetGameTime( file.cockpitAdditionalRui, "updateTime", Time() )
 
-	EmitSoundOnEntity( GetLocalClientPlayer(), "UI_InGame_FD_MetaUpgradeAnnouncement" )
+	EmitSoundOnEntity( localPlayer, "UI_InGame_FD_MetaUpgradeAnnouncement" )
 
 	if ( firstBootDisplay )
 	{
@@ -383,11 +392,17 @@ void function DisplayFrontierRank( bool isFirstBoot = true )
 
 		for ( int index = 0; index < maxActiveIndex; index++ )
 		{
-			EmitSoundOnEntity( GetLocalClientPlayer(), "UI_InGame_FD_MetaUpgradeTextAppear" )
+			localPlayer = GetLocalClientPlayer()
+			if ( !IsValid( localPlayer ) )
+				return
+			EmitSoundOnEntity( localPlayer, "UI_InGame_FD_MetaUpgradeTextAppear" )
 
 			wait 0.85
 
-			EmitSoundOnEntity( GetLocalClientPlayer(), "UI_InGame_FD_MetaUpgradeBarFill" )
+			localPlayer = GetLocalClientPlayer()
+			if ( !IsValid( localPlayer ) )
+				return
+			EmitSoundOnEntity( localPlayer, "UI_InGame_FD_MetaUpgradeBarFill" )
 
 			wait 0.15
 		}
@@ -398,7 +413,10 @@ void function DisplayFrontierRank( bool isFirstBoot = true )
 
 		for ( int index = 0; index < maxActiveIndex; index++ )
 		{
-			EmitSoundOnEntity( GetLocalClientPlayer(), "UI_InGame_FD_MetaUpgradeBarFill" )
+			localPlayer = GetLocalClientPlayer()
+			if ( !IsValid( localPlayer ) )
+				return
+			EmitSoundOnEntity( localPlayer, "UI_InGame_FD_MetaUpgradeBarFill" )
 			wait 0.05
 		}
 	}
@@ -473,8 +491,8 @@ string function GetVanguardCoreString( entity player, int index )
 		}
 		else if ( loadout.passive4 == "pas_vanguard_core2" ) // Missile Racks
 		{
-			entity weapon = player.GetMainWeapons()[0]
-			if ( IsValid( weapon ) && ( weapon.HasMod( "arc_rounds" ) || weapon.HasMod( "arc_rounds_with_battle_rifle" ) ) )
+			array<entity> mainWeapons = player.GetMainWeapons()
+			if ( mainWeapons.len() > 0 && IsValid( mainWeapons[0] ) && ( mainWeapons[0].HasMod( "arc_rounds" ) || mainWeapons[0].HasMod( "arc_rounds_with_battle_rifle" ) ) )
 				return Localize( "#TITAN_UPGRADE_STATUS_N_N", Localize( "#TITAN_UPGRADE4_TITLE" ), Localize( "#GEAR_VANGUARD_CORE1" ) )
 			entity offhandWeapon = player.GetOffhandWeapon( OFFHAND_LEFT )
 			if ( IsValid( offhandWeapon ) && ( offhandWeapon.HasMod( "energy_transfer" ) || offhandWeapon.HasMod( "energy_field_energy_transfer" ) ) )
@@ -482,8 +500,8 @@ string function GetVanguardCoreString( entity player, int index )
 		}
 		else if ( loadout.passive4 == "pas_vanguard_core3" ) // Energy Transfer
 		{
-			entity weapon = player.GetMainWeapons()[0]
-			if ( IsValid( weapon ) && ( weapon.HasMod( "arc_rounds" ) || weapon.HasMod( "arc_rounds_with_battle_rifle" ) ) )
+			array<entity> mainWeapons = player.GetMainWeapons()
+			if ( mainWeapons.len() > 0 && IsValid( mainWeapons[0] ) && ( mainWeapons[0].HasMod( "arc_rounds" ) || mainWeapons[0].HasMod( "arc_rounds_with_battle_rifle" ) ) )
 				return Localize( "#TITAN_UPGRADE_STATUS_N_N", Localize( "#TITAN_UPGRADE4_TITLE" ), Localize( "#GEAR_VANGUARD_CORE1" ) )
 			entity offhandWeapon = player.GetOffhandWeapon( OFFHAND_RIGHT )
 			if ( IsValid( offhandWeapon ) && ( offhandWeapon.HasMod( "missile_racks" ) || offhandWeapon.HasMod( "upgradeCore_MissileRack_Vanguard" ) ) )
@@ -668,6 +686,8 @@ void function TitanCockpitDestroyRui( var ruiToDestroy )
 		return
 
 	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
 
 	for ( int i = player.p.titanCockpitRUIs.len() - 1; i >= 0; i-- )
 	{
@@ -683,6 +703,8 @@ void function TitanCockpitDestroyRui( var ruiToDestroy )
 void function TitanCockpitDestroyRuisOnDeath( entity cockpit )
 {
 	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
 
 	OnThreadEnd(
 	function() : ( cockpit )
@@ -697,10 +719,13 @@ void function TitanCockpitDestroyRuisOnDeath( entity cockpit )
 			}
 
 			entity player = GetLocalViewPlayer()
-			for ( int i = player.p.titanCockpitRUIs.len() - 1; i >= 0; i-- )
+			if ( IsValid( player ) )
 			{
-				RuiDestroy( player.p.titanCockpitRUIs[ i ].rui )
-				player.p.titanCockpitRUIs.remove( i )
+				for ( int i = player.p.titanCockpitRUIs.len() - 1; i >= 0; i-- )
+				{
+					RuiDestroy( player.p.titanCockpitRUIs[ i ].rui )
+					player.p.titanCockpitRUIs.remove( i )
+				}
 			}
 
 			player = GetLocalClientPlayer()
@@ -714,6 +739,7 @@ void function TitanCockpitDestroyRuisOnDeath( entity cockpit )
 	)
 
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 	cockpit.EndSignal( "OnDestroy" )
 	WaitForever()
 }
@@ -1091,6 +1117,9 @@ void function PlayerEjects( entity player, entity cockpit ) //Note that this can
 
 void function MonitorPlayerEjectAnimBeingStuck( entity player, float duration )
 {
+	if ( !IsValid( player ) )
+		return
+
 	player.Signal( "MonitorPlayerEjectAnimBeingStuck" )
 	player.EndSignal( "MonitorPlayerEjectAnimBeingStuck" )
 	player.EndSignal( "OnDeath" )
@@ -1100,12 +1129,18 @@ void function MonitorPlayerEjectAnimBeingStuck( entity player, float duration )
 
 	wait duration + 2.0 // 1s as a buffer
 
+	if ( !IsValid( player ) )
+		return
+
 	if ( player.IsTitan() )
 	{
 		entity cockpit = player.GetCockpit()
-		cockpit.Anim_NonScriptedPlay( "atpov_cockpit_hatch_close_idle" )
-		if ( IsValid( cockpit.e.body ) )
-			cockpit.e.body.Anim_NonScriptedPlay( "atpov_cockpit_hatch_close_idle" )
+		if ( IsValid( cockpit ) )
+		{
+			cockpit.Anim_NonScriptedPlay( "atpov_cockpit_hatch_close_idle" )
+			if ( IsValid( cockpit.e.body ) )
+				cockpit.e.body.Anim_NonScriptedPlay( "atpov_cockpit_hatch_close_idle" )
+		}
 
 		SetCockpitUIEjectingState( false )
 	}
@@ -1127,19 +1162,26 @@ function ServerCallback_EjectConfirmed()
 
 function EjectAudioThink( entity player, ejectAlarmSound = TITAN_ALARM_SOUND )
 {
+	if ( !IsValid( player ) )
+		return
+
 	EmitSoundOnEntity( player, ejectAlarmSound )
 	TitanCockpit_PlayDialog( player, "manualEjectNotice" )
 
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 
 	player.WaitSignal( "SettingsChanged" )
 
-	if ( player.GetPlayerClass() != "pilot" )
+	if ( !IsValid( player ) || player.GetPlayerClass() != "pilot" )
 		return
 
 	OnThreadEnd(
 		function() : ( player )
 		{
+			if ( !IsValid( player ) )
+				return
+
 			if ( !IsAlive( player ) )
 			{
 				StopSoundOnEntity( player, TITAN_EJECT_ASCENT )
@@ -1212,12 +1254,13 @@ function EjectAudioThink( entity player, ejectAlarmSound = TITAN_ALARM_SOUND )
 
 function LightingUpdateAfterOpeningCockpit()
 {
- 	while ( true )
- 	{
- 		if ( !GetLocalViewPlayer().s.inTitanCockpit )
- 			break
- 		WaitFrame()
- 	}
+	while ( true )
+	{
+		entity viewPlayer = GetLocalViewPlayer()
+		if ( !IsValid( viewPlayer ) || !viewPlayer.s.inTitanCockpit )
+			break
+		WaitFrame()
+	}
 
 	SetCockpitLightingEnabled( 0, false )
 }
@@ -1368,7 +1411,14 @@ function TitanCockpitDoomedThink( cockpit, player )
 
 void function TitanCockpitHealthChangedThink( cockpit, entity player )
 {
+	if ( !IsValid( cockpit ) || !IsValid( player ) )
+		return
 	cockpit.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDestroy" )
+
+	const float LOST_HEALTH_SEG_MIN_INTERVAL = 0.25
+	float lastLostHealthSegTime = -1.0
+	float pendingOldHealthFrac = -1.0
 
 	while ( true )
 	{
@@ -1382,15 +1432,34 @@ void function TitanCockpitHealthChangedThink( cockpit, entity player )
 
 		if ( oldHealthFrac > newHealthFrac )
 		{
+			float now = Time()
+			if ( pendingOldHealthFrac < 0.0 || oldHealthFrac > pendingOldHealthFrac )
+				pendingOldHealthFrac = oldHealthFrac
+
+			if ( now - lastLostHealthSegTime < LOST_HEALTH_SEG_MIN_INTERVAL )
+				continue
+
+			lastLostHealthSegTime = now
+			float displayOldHealthFrac = pendingOldHealthFrac
+			pendingOldHealthFrac = -1.0
+
+			entity viewPlayer = GetLocalViewPlayer()
+			if ( !IsValid( viewPlayer ) )
+				continue
+
 			var rui = RuiCreate( $"ui/ajax_cockpit_lost_health_segment.rpak", clGlobal.topoTitanCockpitHud, RUI_DRAW_COCKPIT, 10 )
-			RuiSetGameTime( rui, "startTime", Time() )
-			RuiSetFloat( rui, "oldHealthFrac", oldHealthFrac )
+			RuiSetGameTime( rui, "startTime", now )
+			RuiSetFloat( rui, "oldHealthFrac", displayOldHealthFrac )
 			RuiSetFloat( rui, "newHealthFrac", newHealthFrac )
 
-			string playerSettings = GetLocalViewPlayer().GetPlayerSettings()
+			string playerSettings = viewPlayer.GetPlayerSettings()
 			float health = player.GetPlayerModHealth()
 			float healthPerSegment = GetPlayerSettingsFieldForClassName_HealthPerSegment( playerSettings )
 			RuiSetInt( rui, "numHealthSegments", int( health / healthPerSegment ) )
+		}
+		else if ( newHealthFrac > oldHealthFrac )
+		{
+			pendingOldHealthFrac = -1.0
 		}
 	}
 }
@@ -1532,11 +1601,14 @@ function ServerCallback_TitanEMP( maxValue, duration, fadeTime, doFlash = true, 
 function TitanEMP_Internal( maxValue, duration, fadeTime, doFlash = true, doSound = true )
 {
 	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
 
 	player.Signal( "TitanEMP_Internal" )
 	player.EndSignal( "TitanEMP_Internal" )
 
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "SettingsChanged" )
 
 	local angles = Vector( 0, -90, 90 )
@@ -1562,7 +1634,8 @@ function TitanEMP_Internal( maxValue, duration, fadeTime, doFlash = true, doSoun
 	OnThreadEnd(
 		function() : ( player, empVgui )
 		{
-			empVgui.Destroy()
+			if ( IsValid( empVgui ) )
+				empVgui.Destroy()
 		}
 	)
 
@@ -1581,7 +1654,8 @@ function TitanEMP_Internal( maxValue, duration, fadeTime, doFlash = true, doSoun
 	{
 		EmitSoundOnEntity( player, EMP_IMPARED_SOUND )
 		wait duration
-		FadeOutSoundOnEntity( player, EMP_IMPARED_SOUND, fadeTime )
+		if ( IsValid( player ) )
+			FadeOutSoundOnEntity( player, EMP_IMPARED_SOUND, fadeTime )
 	}
 
 	wait fadeTime

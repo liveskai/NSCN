@@ -137,7 +137,7 @@ void function NorthstarMasterServerAuthDialog()
 	// todo: this should be in localisation
 	DialogData dialogData
 	dialogData.header = "#DIALOG_TITLE_INSTALLED_NORTHSTAR"
-	dialogData.image = $"rui/menu/fd_menu/upgrade_northstar_chassis"
+	dialogData.image = $"rui/menu/common/northstarcn_logo"
 	dialogData.message = "#AUTHENTICATION_AGREEMENT_DIALOG_TEXT"
 	AddDialogButton( dialogData, "#YES", NorthstarMasterServerAuthDialogAgree )
 	AddDialogButton( dialogData, "#NO", NorthstarMasterServerAuthDialogDisagree )
@@ -153,7 +153,7 @@ void function NorthstarMasterServerAuthDialogAgree()
 	{
 		DialogData dialogData
 		dialogData.header = "#DIALOG_TITLE_INSTALLED_NORTHSTAR"
-		dialogData.image = $"rui/menu/fd_menu/upgrade_northstar_chassis"
+		dialogData.image = $"rui/menu/common/northstarcn_logo"
 		dialogData.message = "#AUTHENTICATION_AGREEMENT_RESTART"
 		AddDialogButton( dialogData, "#OK" )
 		OpenDialog( dialogData )
@@ -169,7 +169,7 @@ void function NorthstarMasterServerAuthDialogDisagree()
 	{
 		DialogData dialogData
 		dialogData.header = "#DIALOG_TITLE_INSTALLED_NORTHSTAR"
-		dialogData.image = $"rui/menu/fd_menu/upgrade_northstar_chassis"
+		dialogData.image = $"rui/menu/common/northstarcn_logo"
 		dialogData.message = "#AUTHENTICATION_AGREEMENT_RESTART"
 		AddDialogButton( dialogData, "#OK" )
 		OpenDialog( dialogData )
@@ -650,8 +650,8 @@ void function UpdateTrialLabel()
 	//bool isTrialVersion
 	//bool lastIsTrialVersion = Script_IsRunningTrialVersion()
 
-	Hud_SetColor( file.trialLabel, 101, 109, 207, 255 )
-	Hud_SetText( file.trialLabel, "+ NORTHSTAR" )
+	Hud_SetColor( file.trialLabel, 254, 20, 37, 255 )
+	Hud_SetText( file.trialLabel, "+ NorthstarCN" )
 	Hud_SetVisible( file.trialLabel, true )
 
 	//while ( GetTopNonDialogMenu() == file.menu )

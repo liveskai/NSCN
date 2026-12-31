@@ -31,8 +31,12 @@ void function ServerCallback_YouAreHidden()
 {
 	// heavily based on mfd code
 	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
 
-	StartParticleEffectOnEntity( localPlayer.GetCockpit(), GetParticleSystemIndex( $"P_MFD" ), FX_PATTACH_ABSORIGIN_FOLLOW, -1 )
+	entity cockpit = localPlayer.GetCockpit()
+	if ( IsValid( cockpit ) )
+		StartParticleEffectOnEntity( cockpit, GetParticleSystemIndex( $"P_MFD" ), FX_PATTACH_ABSORIGIN_FOLLOW, -1 )
 	EmitSoundOnEntity( localPlayer, "UI_InGame_MarkedForDeath_PlayerMarked"  )
 	HideEventNotification()
 	AnnouncementData announcement = Announcement_Create( "#HIDDEN_YOU_ARE_HIDDEN" )
@@ -48,6 +52,9 @@ void function ServerCallback_YouAreHidden()
 void function ServerCallback_AnnounceHidden( int survivorEHandle )
 {
 	entity player = GetEntityFromEncodedEHandle( survivorEHandle )
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( player ) || !IsValid( localPlayer ) )
+		return
 
 	AnnouncementData announcement = Announcement_Create( Localize( "#HIDDEN_FIRST_HIDDEN", player.GetPlayerName() ) )
 	//Announcement_SetSubText( announcement, "#INFECTION_KILL_LAST_SURVIVOR" )
@@ -56,5 +63,5 @@ void function ServerCallback_AnnounceHidden( int survivorEHandle )
 	Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+	AnnouncementFromClass( localPlayer, announcement )
 }

@@ -322,13 +322,15 @@ void function WaitUntilPlayerTitanStandsOrDies( entity player, entity titan, flo
 
 void function WaitUntilTitanStandsOrDies( entity titan, float timeout = -1.0 )
 {
+	titan.EndSignal( "OnDestroy" )
 	titan.EndSignal( "OnDeath" )
 	titan.EndSignal( "ChangedTitanMode" )
 	float endTime = Time() + timeout
 
 	for ( ;; )
 	{
-		if ( titan.GetTitanSoul().GetStance() == STANCE_STAND )
+		entity soul = titan.GetTitanSoul()
+		if ( !IsValid( soul ) || soul.GetStance() == STANCE_STAND )
 			return
 
 		if ( Time() > endTime && timeout != -1 )

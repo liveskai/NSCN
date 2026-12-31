@@ -152,8 +152,7 @@ void function CleanupForced1PSequenceAfterAnimDone( FirstPersonSequenceStruct se
 
 	OnThreadEnd( function() : ( cleanupData )
 	{
-		if ( IsValid( cleanupData.player ) && cleanupData.player.IsPlayer() )
-			CleanupForced1PSequence( cleanupData )
+		CleanupForced1PSequence( cleanupData )
 	})
 
 	FirstPersonSequence( sequence, player, other )
@@ -161,11 +160,19 @@ void function CleanupForced1PSequenceAfterAnimDone( FirstPersonSequenceStruct se
 
 void function CleanupForced1PSequence( Forced1PSequenceData cleanupData )
 {
-	cleanupData.player.Show()
-	cleanupData.player.ClearViewEntity()
-	cleanupData.camera.Destroy()
-	cleanupData.ownerProxy.Destroy()
-	cleanupData.thirdPersonProxy.Destroy()
+	if ( IsValid( cleanupData.player ) )
+	{
+		cleanupData.player.Show()
+		if ( cleanupData.player.IsPlayer() )
+			cleanupData.player.ClearViewEntity()
+	}
+
+	if ( IsValid( cleanupData.camera ) )
+		cleanupData.camera.Destroy()
+	if ( IsValid( cleanupData.ownerProxy ) )
+		cleanupData.ownerProxy.Destroy()
+	if ( IsValid( cleanupData.thirdPersonProxy ) )
+		cleanupData.thirdPersonProxy.Destroy()
 }
 #endif
 

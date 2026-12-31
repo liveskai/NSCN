@@ -1,0 +1,14 @@
+// Shipped identically by Northstar.Client and NorthstarCN.Coop, so either works without the other.
+
+global function IsSPCoopMode
+
+bool function IsSPCoopMode()
+{
+	#if SP
+		if ( GetCurrentPlaylistName() == "sp_coop" )
+			return true
+		if ( IsMultiplayer() && GAMETYPE == "solo" )
+			return true
+	#endif
+	return false
+}

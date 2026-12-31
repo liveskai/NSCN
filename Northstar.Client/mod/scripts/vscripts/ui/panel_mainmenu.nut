@@ -32,6 +32,7 @@ struct
 
 	bool installing = false
 	bool stopNSLocalAuth = false
+	bool unlockingNorthstarButton = false
 } file
 
 const DEBUG_PERMISSIONS = false
@@ -39,6 +40,7 @@ const DEBUG_PERMISSIONS = false
 void function InitMainMenuPanel()
 {
 	RegisterSignal( "EndShowMainMenuPanel" )
+	NSUpdater_Init()
 
 	file.panel = GetPanel( "MainMenuPanel" )
 	file.menu = GetParentMenu( file.panel )
@@ -50,6 +52,7 @@ void function InitMainMenuPanel()
 	AddEventHandlerToButtonClass( file.menu, "MainMenuButtonClass", UIE_CLICK, MainMenuButton_Activate )
 
 	file.spotlightPanel = Hud_GetChild( file.panel, "SpotlightPanel" )
+	Hud_Hide( file.spotlightPanel )
 	file.spotlightButtons = GetElementsByClassname( file.menu, "SpotlightButtonClass" )
 	foreach ( button in file.spotlightButtons )
 		button.s.link <- ""
@@ -103,9 +106,7 @@ void function InitMainMenuPanel()
 		Hud_AddEventHandler( videoButton, UIE_CLICK, AdvanceMenuEventHandler( GetMenu( "VideoMenu" ) ) )
 	#endif
 	
-	// MOD SETTINGS
-	var modSettingsButton = AddComboButton( comboStruct, headerIndex, buttonIndex++, "#MOD_SETTINGS" )
-	Hud_AddEventHandler( modSettingsButton, UIE_CLICK, AdvanceMenuEventHandler( GetMenu( "ModSettings" ) ) )
+	AddNSCNSettingsButtons( comboStruct, headerIndex, buttonIndex )
 
 	var spotlightLargeButton = Hud_GetChild( file.spotlightPanel, "SpotlightLarge" )
 	spotlightLargeButton.SetNavLeft( file.spButtons[0] )
@@ -174,6 +175,7 @@ void function OnShowMainMenuPanel()
 	//thread UpdatePlayButton( file.mpButton )
 	thread UpdatePlayButton( file.fdButton )
 	thread MonitorTrialVersionChange()
+	thread NSUpdater_StartMainMenuWatcher()
 
 	#if DURANGO_PROG
 		SetLabelRuiText( file.activeProfile, Durango_GetGameDisplayName() )
@@ -206,6 +208,7 @@ void function EnableCheckPlus()
 void function OnHideMainMenuPanel()
 {
 	Signal( uiGlobal.signalDummy, "EndShowMainMenuPanel" )
+	NSUpdater_StopMainMenuWatcher()
 }
 
 void function UpdatePlayButton( var button )
@@ -422,6 +425,11 @@ void function UpdatePlayButton( var button )
 				message = "#ORIGIN_UPDATE_AVAILABLE"
 				file.mpButtonActivateFunc = null
 			}
+			else if ( button == file.fdButton && NSUpdateIsBlockingPlay() )
+			{
+				message = "#NS_UPDATE_REQUIRED_STATUS"
+				file.mpButtonActivateFunc = null
+			}
 			else if ( button == file.fdButton && GetConVarInt( "ns_has_agreed_to_send_token" ) != NS_AGREED_TO_SEND_TOKEN )
 			{
 				message = "#AUTHENTICATIONAGREEMENT_NO"
@@ -447,8 +455,11 @@ void function UpdatePlayButton( var button )
 			}
 
 			isLocked = file.mpButtonActivateFunc == null ? true : false
-			if( button == file.fdButton )
-				thread TryUnlockNorthstarButton()
+			if ( button == file.fdButton )
+			{
+				if ( !file.unlockingNorthstarButton )
+					thread TryUnlockNorthstarButton()
+			}
 			else
 				Hud_SetLocked( button, isLocked )
 		#endif
@@ -516,7 +527,20 @@ void function MainMenuButton_Activate( var button )
 
 void function TryUnlockNorthstarButton()
 {
-	// unlock "Launch Northstar" button until you're authed with masterserver, are allowing insecure auth, or 7.5 seconds have passed
+	if ( file.unlockingNorthstarButton )
+		return
+
+	file.unlockingNorthstarButton = true
+	EndSignal( uiGlobal.signalDummy, "EndShowMainMenuPanel" )
+
+	OnThreadEnd(
+		function() : ()
+		{
+			file.unlockingNorthstarButton = false
+		}
+	)
+
+	// unlock "Launch Northstar" button until you're authed with masterserver, are allowing insecure auth, or 10 seconds have passed
 	float time = Time()
 
 	while ( GetConVarInt( "ns_has_agreed_to_send_token" ) != NS_AGREED_TO_SEND_TOKEN || time + 10.0 > Time() )
@@ -527,11 +551,17 @@ void function TryUnlockNorthstarButton()
 		WaitFrame()
 	}
 
-	Hud_SetLocked( file.fdButton, false )
+	Hud_SetLocked( file.fdButton, NSUpdateIsBlockingPlay() )
 }
 
 void function OnPlayFDButton_Activate( var button ) // repurposed for launching northstar lobby
 {
+	if ( NSUpdateIsBlockingPlay() )
+	{
+		NSUpdater_OpenPromptIfAvailable()
+		return
+	}
+
 	if ( !Hud_IsLocked( button ) )
 	{
 		SetConVarString( "communities_hostname", "" ) // disable communities due to crash exploits that are still possible through it
@@ -889,9 +919,20 @@ void function UpdateSpotlightData()
 
 void function SetSpotlightButtonData( var button, string link, int imageIndex, string title, string details = "skip" )
 {
-	var rui = Hud_GetRui( button )
+	// A missing promo arrives as empty strings and image index zero, not as null.
+	if ( link == "" && title == "" && ( details == "skip" || details == "" ) )
+	{
+		button.s.link = ""
+		Hud_Hide( button )
+		return
+	}
 
+	var rui = Hud_GetRui( button )
 	var dataTable = GetDataTable( $"datatable/spotlight_images.rpak" )
+	// Promo data comes from the masterserver: bound the image index against the actual table.
+	int promoRows = GetDatatableRowCount( dataTable )
+	if ( promoRows <= 0 ) { button.s.link = ""; return }
+	if ( imageIndex < 0 || imageIndex >= promoRows ) imageIndex = 0
 	asset image = GetDataTableAsset( dataTable, imageIndex, GetDataTableColumnByName( dataTable, "image" ) )
 
 	RuiSetImage( rui, "buttonImage", image )
@@ -901,6 +942,7 @@ void function SetSpotlightButtonData( var button, string link, int imageIndex, s
 		RuiSetString( rui, "detailsText", details )
 
 	button.s.link = link
+	Hud_Show( button )
 	Hud_SetVisible( file.spotlightPanel, true )
 }
 

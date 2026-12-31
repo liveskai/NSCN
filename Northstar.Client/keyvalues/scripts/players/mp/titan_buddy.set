@@ -1,0 +1,7 @@
+"titan_buddy"
+{
+	"global"
+	{
+		ui_targetinfo			"ui/targetinfo_titan" [$sp]
+	}
+}

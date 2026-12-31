@@ -323,6 +323,10 @@ void function CodeCallback_OnSpawned( entity ent )
 	RegisterForDamageDeathCallbacks( ent )
 
 	RunMySpawnFunctions( ent )
+
+	#if SERVER && MP
+		CombatLog_OnEntitySpawned( ent )
+	#endif
 }
 
 function RunMySpawnFunctions( entity self )

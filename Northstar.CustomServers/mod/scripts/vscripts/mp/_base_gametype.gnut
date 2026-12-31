@@ -66,6 +66,7 @@ function BaseGametype_Init()
 	RegisterSignal( "SimulateGameScore" )
 	RegisterSignal( "ObserverThread" )
 	RegisterSignal( "CE_FLAGS_CHANGED" )
+	RegisterSignal( "player_exits_droppod" )
 
 	RegisterSignal( "Stop_OnStartTouch_EntityOutOfBounds" )
 	RegisterSignal( "Stop_OnEndTouch_EntityBackInBounds" )
@@ -716,7 +717,12 @@ bool function PlayerOrNPCKilled( entity ent, var damageInfo )
 
 	entity attacker = GetAttackerOrLastAttacker( ent, damageInfo )
 	if ( !IsValid( attacker ) )
+	{
+		#if SERVER && MP
+			CombatLog_OnKill( ent, null, damageInfo )
+		#endif
 		return false
+	}
 
 	if ( ent.IsPlayer() )
 	{
@@ -729,12 +735,18 @@ bool function PlayerOrNPCKilled( entity ent, var damageInfo )
 	if ( ent.IsNPC() && !IsValidNPCTarget( ent ) )
 		return false
 
+	entity rawAttacker = attacker
 	if ( !attacker.IsPlayer() )
 	{
 		entity newAttacker = GetPlayerFromEntity( attacker )
 		if ( IsValid( newAttacker ) )
 			attacker = newAttacker
 	}
+
+	// A callback below can award the last point and freeze the match.
+	#if SERVER && MP
+		CombatLog_OnKill( ent, ( IsValid( rawAttacker ) && rawAttacker.IsTitan() ) ? rawAttacker : attacker, damageInfo )
+	#endif
 
 	if ( ent.IsPlayer() )
 	{
@@ -982,7 +994,15 @@ bool function ClientCommand_SelectRespawn( entity player, array<string> args )
 	if ( args.len() == 0  )
 		return true
 
-	int index = args[ 0 ].tointeger()
+	int index
+	try
+	{
+		index = args[ 0 ].tointeger()
+	}
+	catch ( ex )
+	{
+		return true
+	}
 
 	switch ( index )
 	{
@@ -1363,6 +1383,10 @@ void function CodeCallback_OnEntityDestroyed( entity ent )
 			callbackFunc( ent )
 		}
 	}
+
+	#if SERVER && MP
+		CombatLog_OnEntityDestroyed( ent )
+	#endif
 }
 
 function AddEntityDestroyedCallback( ent, callbackFunc )
@@ -1979,13 +2003,22 @@ bool function PlayerCanSpawn( entity player )
 	return true
 }
 
+// Bits 0..31 map entindex 1..32 into signed 32-bit ServerVars (bit 31 for entindex 32
+// sets 1 << 31 == INT32_MIN intentionally; all readers in sh_mp_utility.gnut check `!= 0`).
 function SetTitanAvailable( entity player )
 {
-	Assert( player.entindex() < 32 )
 	int shiftIndex = player.entindex() - 1
-	int elimMask = (1 << shiftIndex)
-
-	level.nv.titanAvailableBits = level.nv.titanAvailableBits | elimMask
+	if ( shiftIndex >= 0 && shiftIndex < 32 )
+	{
+		int elimMask = (1 << shiftIndex)
+		level.nv.titanAvailableBits = level.nv.titanAvailableBits | elimMask
+	}
+	#if MP // sh_mp_utility.gnut is not loaded in the campaign
+	else if ( shiftIndex >= 32 )
+	{
+		ShMpUtility_SetHighTitanAvailable( player, true )
+	}
+	#endif
 
 	#if MP
 		PIN_PlayerAbilityReady( player, "titanfall" )
@@ -1994,32 +2027,53 @@ function SetTitanAvailable( entity player )
 
 function ClearTitanAvailable( entity player )
 {
-	Assert( player.entindex() < 32 )
 	int shiftIndex = player.entindex() - 1
-	int elimMask = (1 << shiftIndex)
-
-	level.nv.titanAvailableBits = level.nv.titanAvailableBits & (~elimMask)
+	if ( shiftIndex >= 0 && shiftIndex < 32 )
+	{
+		int elimMask = (1 << shiftIndex)
+		level.nv.titanAvailableBits = level.nv.titanAvailableBits & (~elimMask)
+	}
+	#if MP // sh_mp_utility.gnut is not loaded in the campaign
+	else if ( shiftIndex >= 32 )
+	{
+		ShMpUtility_SetHighTitanAvailable( player, false )
+	}
+	#endif
 }
 
 
 
 function SetRespawnAvailable( entity player )
 {
-	Assert( player.entindex() < 32 )
 	int shiftIndex = player.entindex() - 1
-	int elimMask = (1 << shiftIndex)
-
-	level.nv.respawnAvailableBits = level.nv.respawnAvailableBits | elimMask
+	if ( shiftIndex >= 0 && shiftIndex < 32 )
+	{
+		int elimMask = (1 << shiftIndex)
+		level.nv.respawnAvailableBits = level.nv.respawnAvailableBits | elimMask
+	}
+	#if MP // sh_mp_utility.gnut is not loaded in the campaign
+	else if ( shiftIndex >= 32 )
+	{
+		ShMpUtility_SetHighRespawnAvailable( player, true )
+	}
+	#endif
 }
 
 
 function ClearRespawnAvailable( entity player )
 {
-	Assert( player.entindex() < 32 )
 	int shiftIndex = player.entindex() - 1
-	int elimMask = (1 << shiftIndex)
-
-	level.nv.respawnAvailableBits = level.nv.respawnAvailableBits & (~elimMask)
+	if ( shiftIndex >= 0 && shiftIndex < 32 )
+	{
+		int elimMask = (1 << shiftIndex)
+		level.nv.respawnAvailableBits = level.nv.respawnAvailableBits & (~elimMask)
+	}
+	#if MP // sh_mp_utility.gnut is not loaded in the campaign
+	else if ( shiftIndex >= 32 )
+	{
+		ShMpUtility_SetHighRespawnAvailable( player, false )
+	}
+	#endif
 }
 
 

@@ -88,6 +88,19 @@ void function AddPlayerScore( entity targetPlayer, string scoreEventName, entity
 		PlayFactionDialogueToPlayer( event.conversation, targetPlayer )
 		
 	HandleXPGainForScoreEvent( targetPlayer, event )
+
+	switch ( scoreEventName )
+	{
+		case "FlagCapture":
+			UpdatePlayerStat( targetPlayer, "misc_stats", "flagsCaptured" )
+			break
+		case "FlagReturn":
+			UpdatePlayerStat( targetPlayer, "misc_stats", "flagsReturned" )
+			break
+		case "ControlPointCapture":
+			UpdatePlayerStat( targetPlayer, "misc_stats", "hardpointsCaptured" )
+			break
+	}
 }
 
 void function ScoreEvent_PlayerKilled( entity victim, entity attacker, var damageInfo )

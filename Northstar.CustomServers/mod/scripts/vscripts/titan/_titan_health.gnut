@@ -89,6 +89,9 @@ void function UndoomTitan( entity titan, int numSegments )
 	}
 	titan.SetMaxHealth( maxHealth )
 	titan.SetHealth( segmentHealth * numSegments )
+	#if SERVER && MP
+		CombatLog_OnUnitState( titan, "undoom" )
+	#endif
 	SetSoulBatteryCount( soul, numSegments )
 
 	titan.Signal( "TitanUnDoomed" )
@@ -102,6 +105,10 @@ void function RestoreTitan( entity titan, float percent = 0.625 )
 	if ( soul.IsDoomed() )
 		UndoomTitan( titan, 1 )
 
+	#if SERVER && MP
+		int beforeRestore = titan.GetHealth()
+		int shieldBeforeRestore = soul.GetShieldHealth()
+	#endif
 	soul.nextRegenTime = 0.0
 	soul.SetShieldHealth( soul.GetShieldHealthMax() )
 	int minHealth = int( titan.GetMaxHealth() * percent )
@@ -112,12 +119,17 @@ void function RestoreTitan( entity titan, float percent = 0.625 )
 		int segments = int( minHealth / float( segmentHealth ) )
 		SetSoulBatteryCount( soul, segments )
 	}
+	#if SERVER && MP
+		CombatLog_OnHeal( titan, null, beforeRestore, shieldBeforeRestore, "restore_titan" )
+	#endif
 }
 
 bool function IsRodeoDamage( entity soul, var damageInfo )
 {
 	entity titan 	= soul.GetTitan()
 	entity attacker  = DamageInfo_GetAttacker( damageInfo )
+	if ( !IsValid( titan ) || !IsValid( attacker ) )
+		return false
 	if ( !attacker.IsPlayer() )
 	{
 		entity rider = GetRodeoPilot( titan )
@@ -264,7 +276,14 @@ int function CheckSpecialCaseShieldDamage( entity soul, entity titan, var damage
 
 	if ( IsTitanWithinBubbleShield( titan ) || TitanHasBubbleShieldWeapon( titan ) )
 	{
+		#if SERVER && MP
+			float beforeBubble = DamageInfo_GetDamage( damageInfo )
+		#endif
 		DamageInfo_SetDamage( damageInfo, 0 )
+		#if SERVER && MP
+			if ( CombatLog_IsEnabled() )
+				CombatLog_OnMitigation( titan, damageInfo, beforeBubble, "bubble" )
+		#endif
 		return 0
 	}
 
@@ -589,8 +608,6 @@ void function AdjustVelocityFromHit( entity player, var damageInfo, entity attac
 
 void function DoomedHealthThink( entity titanSoul, var damageInfo )
 {
-	Assert( expect table( titanSoul.lastAttackInfo ).attacker, "Player entered reserve health with no attacker" )
-
 	entity soulOwner = titanSoul.GetTitan()
 	Assert( IsValid( soulOwner ), "Invalid owner " + soulOwner )
 
@@ -608,6 +625,12 @@ void function DoomedHealthThink( entity titanSoul, var damageInfo )
 	float doomedHealth = maxDoomedHealth
 	if (  DamageInfo_GetCustomDamageType( damageInfo ) & DF_SKIP_DAMAGE_PROT )
 		doomedHealth = min( doomedHealth + soulOwner.GetHealth() - DamageInfo_GetDamage( damageInfo ), doomedHealth )
+
+	#if SERVER && MP
+		float combatOverflowAmount = max( 0.0, maxDoomedHealth - max( 0.0, doomedHealth ) )
+		if ( combatOverflowAmount > 0.0 && CombatLog_IsEnabled() )
+			CombatLog_CaptureOverflow( soulOwner, damageInfo, combatOverflowAmount )
+	#endif
 
 	float DPS = (doomedHealth / TITAN_DOOMED_MAX_DURATION )
 
@@ -632,6 +655,10 @@ void function DoomedHealthThink( entity titanSoul, var damageInfo )
 		//printt( soulOwner.GetHealth() )
 		soulOwner.SetHealth( doomedHealth )
 		soulOwner.SetMaxHealth( maxDoomedHealth )
+		#if SERVER && MP
+			CombatLog_OnUnitState( soulOwner, "reserve" )
+			CombatLog_EmitOverflow( soulOwner, int( maxDoomedHealth ) )
+		#endif
 		//soulOwner.SetHealthPerSegment( 0 )
 
 		soulOwner.ClearDoomed()
@@ -643,12 +670,21 @@ void function DoomedHealthThink( entity titanSoul, var damageInfo )
 		else
 		{
 			//If it's an auto-titan with auto-eject, this just instantly kills it.
-			var attacker = ( "attacker" in titanSoul.lastAttackInfo ) ? expect table( titanSoul.lastAttackInfo ).attacker : null
-			expect entity( attacker )
-			var inflictor = ( "inflictor" in titanSoul.lastAttackInfo ) ? expect table( titanSoul.lastAttackInfo ).inflictor : null
-			expect entity( inflictor )
-			var damageSource = ( "damageSourceId" in titanSoul.lastAttackInfo ) ? expect table( titanSoul.lastAttackInfo ).damageSourceId : -1
-			int damageFlags =  expect int( expect table( titanSoul.lastAttackInfo ).scriptType )
+			table lastAttackInfo = expect table( titanSoul.lastAttackInfo )
+			entity attacker = null
+			if ( "attacker" in lastAttackInfo && lastAttackInfo.attacker != null )
+				attacker = expect entity( lastAttackInfo.attacker )
+			if ( !IsValid( attacker ) )
+				attacker = null
+			entity inflictor = null
+			if ( "inflictor" in lastAttackInfo && lastAttackInfo.inflictor != null )
+				inflictor = expect entity( lastAttackInfo.inflictor )
+			if ( !IsValid( inflictor ) )
+				inflictor = null
+			var damageSource = -1
+			if ( "damageSourceId" in lastAttackInfo )
+				damageSource = lastAttackInfo.damageSourceId
+			int damageFlags = expect int( lastAttackInfo.scriptType )
 			if ( SoulHasPassive( titanSoul, ePassives.PAS_AUTO_EJECT ) )
 			{
 				int scriptDamageType = damageTypes.titanEjectExplosion | damageFlags
@@ -659,6 +695,10 @@ void function DoomedHealthThink( entity titanSoul, var damageInfo )
 	}
 	soulOwner.SetHealth( doomedHealth )
 	soulOwner.SetMaxHealth( maxDoomedHealth )
+	#if SERVER && MP
+		CombatLog_OnUnitState( soulOwner, "reserve" )
+		CombatLog_EmitOverflow( soulOwner, int( maxDoomedHealth ) )
+	#endif
 	//soulOwner.SetHealthPerSegment( 0 )
 
 	string settings = GetSoulPlayerSettings( titanSoul )
@@ -696,7 +736,18 @@ void function DoomedHealthThink( entity titanSoul, var damageInfo )
 
 		float dmgAmount = DPS * tickRate * damageMod
 
-		soulOwner.TakeDamage( dmgAmount, expect entity( lastAttackInfo.attacker ), expect entity( lastAttackInfo.inflictor ), extraDeathInfo )
+		entity attacker = null
+		if ( "attacker" in lastAttackInfo && lastAttackInfo.attacker != null )
+			attacker = expect entity( lastAttackInfo.attacker )
+		if ( !IsValid( attacker ) )
+			attacker = null
+		entity inflictor = null
+		if ( "inflictor" in lastAttackInfo && lastAttackInfo.inflictor != null )
+			inflictor = expect entity( lastAttackInfo.inflictor )
+		if ( !IsValid( inflictor ) )
+			inflictor = null
+
+		soulOwner.TakeDamage( dmgAmount, attacker, inflictor, extraDeathInfo )
 
 		wait tickRate
 	}
@@ -706,6 +757,8 @@ void function HandleAutoEject( entity rider, entity soul )
 {
 	soul.EndSignal( "OnDestroy" )
 	soul.EndSignal( "OnTitanDeath" )
+	rider.EndSignal( "OnDestroy" )
+	rider.EndSignal( "OnDeath" )
 
 	thread TitanEjectPlayer( rider )
 	if ( soul.IsEjecting() )
@@ -716,7 +769,8 @@ void function HandleAutoEject( entity rider, entity soul )
 		else
 			wait 1.0
 
-		EnableCloak( rider, 7.0 )
+		if ( IsAlive( rider ) )
+			EnableCloak( rider, 7.0 )
 		return
 	}
 }
@@ -796,6 +850,10 @@ void function TitanShieldRegenThink_Internal( entity soul )
 			//	shieldRegenRate *= 1.25
 
 			soul.SetShieldHealth( minint( soul.GetShieldHealthMax(), int( shieldHealth + shieldRegenRate ) ) )
+			#if SERVER && MP
+				if ( CombatLog_IsEnabled() && soul.GetShieldHealth() > shieldHealth )
+					CombatLog_OnHeal( titan, titan, titan.GetHealth(), shieldHealth, "shield_regen" )
+			#endif
 		}
 
 		lastShieldHealth = shieldHealth

@@ -13,7 +13,7 @@ FontFileTable
 	"Titanfall"					"resource/loli.ttf"		[$TCHINESE]
 	"Titanfall"					"resource/loli.ttf"	[$RUSSIAN]
 
-	"marlett"					"vgui/fonts/loli.ttf"
+	"marlett"					"vgui/fonts/marlett.ttf"
 
 	// Everything below is DONOTSHIP / Dev only
 

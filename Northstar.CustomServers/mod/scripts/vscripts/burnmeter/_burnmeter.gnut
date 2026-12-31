@@ -259,6 +259,9 @@ void function UseBurnCardWeapon( entity weapon, entity player )
 	string ref = GetSelectedBurncardRefFromWeaponOrPlayer( weapon, player )
 
 	Remote_CallFunction_Replay( player, "ServerCallback_RewardUsed", BurnReward_GetByRef( ref ).id )
+	#if SERVER && MP
+		CombatLog_OnBoostUsed( player, ref )
+	#endif
 	RunBurnCardUseFunc( player, ref )
 
 	if ( PlayerEarnMeter_IsRewardAvailable( player ) )
@@ -469,12 +472,16 @@ void function PlayerUsesPhaseRewindBurncardThreaded( entity player )
 
 	OnThreadEnd( function() : ( player, mover )
 	{
-		CancelPhaseShift( player )
-		player.DeployWeapon()
-		player.SetPredictionEnabled( true )
-		player.ClearParent()
-		ViewConeFree( player )
-		mover.Destroy()
+		if ( IsValid( player ) )
+		{
+			CancelPhaseShift( player )
+			player.DeployWeapon()
+			player.SetPredictionEnabled( true )
+			player.ClearParent()
+			ViewConeFree( player )
+		}
+		if ( IsValid( mover ) )
+			mover.Destroy()
 	})
 
 	array<PhaseRewindData> positions = clone player.p.burnCardPhaseRewindStruct.phaseRetreatSavedPositions
@@ -507,7 +514,7 @@ void function PlayerUsesPhaseRewindBurncardThreaded( entity player )
 		wait PHASE_REWIND_PATH_SNAPSHOT_INTERVAL
 	}
 	player.SetVelocity( <0, 0, 0> )
-	if( positions[0].wasCrouched )
+	if( positions.len() > 0 && positions[0].wasCrouched )
 		player.SetOrigin( player.GetOrigin() + < 0, 0, 20 > )
 
 	// fix position after rewind
@@ -516,6 +523,9 @@ void function PlayerUsesPhaseRewindBurncardThreaded( entity player )
 
 void function PutPhaseRewindedPlayerInSafeSpot( entity player, int severity )
 {
+	if ( severity > 100 )
+		return
+
 	vector baseOrigin = player.GetOrigin()
 
 	if ( PutEntityInSafeSpot( player, player, null, < baseOrigin.x, baseOrigin.y + severity, baseOrigin.z >, baseOrigin ) )

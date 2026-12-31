@@ -3,6 +3,7 @@ untyped // because entity.s
 global function Stats_Init
 global function AddStatCallback
 global function Stats_SaveStatDelayed
+global function Stats_SaveAllStats
 global function PlayerStat_GetCurrentInt
 global function PlayerStat_GetCurrentFloat
 global function UpdatePlayerStat
@@ -19,7 +20,7 @@ struct {
 	table< string, array< void functionref( entity, float, string ) > > callbacks
 
 	table< entity, table< string, int > > cachedIntStatChanges
-	table< table< string, float > > cachedFloatStatChanges
+	table< entity, table< string, float > > cachedFloatStatChanges
 
 	table< entity, float > playerKills
 	table< entity, float > playerKillsPvp
@@ -27,6 +28,7 @@ struct {
 	table< entity, float > playerDeathsPvp
 
 	bool isFirstStrike = true
+	bool matchStatsRecorded = false
 } file
 
 void function Stats_Init()
@@ -36,7 +38,9 @@ void function Stats_Init()
 	AddCallback_OnPlayerRespawned( OnPlayerRespawned )
 	AddCallback_OnClientConnected( OnClientConnected )
 	AddCallback_OnClientDisconnected( OnClientDisconnected )
+	AddCallback_OnPilotBecomesTitan( OnPilotBecomesTitan_Stats )
 	AddCallback_GameStateEnter( eGameState.WinnerDetermined, OnWinnerDetermined )
+	AddCallback_GameStateEnter( eGameState.Postmatch, OnPostmatchStats )
 
 	thread HandleDistanceAndTimeStats_Threaded()
 	thread SaveStatsPeriodically_Threaded()
@@ -220,7 +224,7 @@ void function Stats_OnPlayerDidDamage( entity victim, var damageInfo )
 			attacker = GetPetTitanOwner( attacker )
 	}
 
-	if ( !IsValidPlayer(attacker) )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() )
 		return
 
 	string weaponName = GetPersistenceRefFromDamageInfo( damageInfo )
@@ -561,6 +565,8 @@ void function HandleKillStats( entity victim, entity attacker, var damageInfo )
 		else
 			file.playerKillsPvp[ player ] <- 1.0
 		Stats_IncrementStat( player, "kills_stats", "totalPVP", "", 1.0 )
+		if ( IsValidGamemodeString( GAMETYPE ) )
+			Stats_IncrementStat( player, "game_stats", "pvp_kills_by_mode", GAMETYPE, 1.0 )
 	}
 
 	// pilots
@@ -760,7 +766,7 @@ void function HandleKillStats( entity victim, entity attacker, var damageInfo )
 		Stats_IncrementStat( player, "kills_stats", "titanKillsAsPilot", "", 1.0 )
 
 	// pilotKillsWhileStimActive
-	if ( victimIsPilot && StatusEffect_Get( attacker, eStatusEffect.stim_visual_effect ) <= 0 )
+	if ( victimIsPilot && StatusEffect_Get( attacker, eStatusEffect.stim_visual_effect ) > 0 )
 		Stats_IncrementStat( player, "kills_stats", "pilotKillsWhileStimActive", "", 1.0 )
 
 	// pilotKillsAsTitan
@@ -844,105 +850,165 @@ void function OnPlayerRespawned( entity player )
 	thread SetLastPosForDistanceStatValid_Threaded( player, true )
 }
 
+void function OnPilotBecomesTitan_Stats( entity player, entity titan )
+{
+	if ( IsValid( player ) && IsAlive( player ) )
+		UpdatePlayerStat( player, "misc_stats", "titanEmbarks" )
+}
+
 void function OnWinnerDetermined()
 {
+	// In round-based modes (LTS, Live Fire, Coliseum), WinnerDetermined fires every round.
+	// Flush combat stats between rounds, and only record match completion/wins/KD/MVP once the match is actually decided.
+	if ( IsRoundBased() )
+	{
+		int winningTeam = GetWinningTeamWithFFASupport()
+		int highestScore = GameRules_GetTeamScore( winningTeam )
+		int roundScoreLimit = GameMode_GetRoundScoreLimit( GAMETYPE )
+		if ( highestScore < roundScoreLimit )
+		{
+			foreach ( entity player in GetPlayerArray() )
+			{
+				if ( IsValid( player ) )
+					Stats_SaveAllStats( player )
+			}
+			return
+		}
+	}
+
+	RecordMatchEndStats()
+}
+
+void function OnPostmatchStats()
+{
+	// Safety net if a round-based match ended without reaching roundScoreLimit (e.g. time limit / forfeit).
+	RecordMatchEndStats()
+
+	foreach ( entity player in GetPlayerArray() )
+	{
+		if ( IsValid( player ) )
+			Stats_SaveAllStats( player )
+	}
+}
+
+void function RecordMatchEndStats()
+{
+	if ( file.matchStatsRecorded )
+		return
+	file.matchStatsRecorded = true
+
+	int winningTeam = GetWinningTeamWithFFASupport()
+	bool validMode = IsValidGamemodeString( GAMETYPE )
+
 	// award players for match completed, wins, and losses
 	foreach ( entity player in GetPlayerArray() )
 	{
+		if ( !IsValid( player ) )
+			continue
+
+		bool won = ( winningTeam != TEAM_UNASSIGNED && player.GetTeam() == winningTeam )
+
 		Stats_IncrementStat( player, "game_stats", "game_completed", "", 1.0 )
+		Stats_IncrementStat( player, "game_stats", "game_completed_total", "", 1.0 )
 
-		if ( player.GetTeam() == GetWinningTeam() )
+		if ( won )
+		{
 			Stats_IncrementStat( player, "game_stats", "game_won", "", 1.0 )
-		else
+			Stats_IncrementStat( player, "game_stats", "game_won_total", "", 1.0 )
+		}
+		else if ( winningTeam != TEAM_UNASSIGNED )
+		{
 			Stats_IncrementStat( player, "game_stats", "game_lost", "", 1.0 )
-	}
+		}
 
-	if ( IsValidGamemodeString( GAMETYPE ) )
-	{
-		// award players with matches played on the mode
-		foreach ( entity player in GetPlayerArray() )
+		if ( validMode )
 		{
 			Stats_IncrementStat( player, "game_stats", "mode_played", GAMETYPE, 1.0 )
-
-			if ( player.GetTeam() == GetWinningTeam() )
+			if ( won )
 				Stats_IncrementStat( player, "game_stats", "mode_won", GAMETYPE, 1.0 )
 		}
 	}
 
-	// update player's KD
+	// award mvp (overall top scorer) and top 3 (per team in team modes, overall in FFA)
+	string gamemode = GameRules_GetGameMode()
+	int functionref( entity, entity ) compareFunc = GameMode_GetScoreCompareFunc( gamemode )
+	if ( compareFunc != null )
+	{
+		array<entity> allPlayers = GetPlayerArray()
+		if ( allPlayers.len() > 0 )
+		{
+			allPlayers.sort( compareFunc )
+			for ( int i = 0; i < allPlayers.len(); i++ )
+			{
+				if ( i > 0 && compareFunc( allPlayers[0], allPlayers[i] ) != 0 )
+					break
+				Stats_IncrementStat( allPlayers[ i ], "game_stats", "mvp", "", 1.0 )
+				Stats_IncrementStat( allPlayers[ i ], "game_stats", "mvp_total", "", 1.0 )
+			}
+
+			if ( IsFFAGame() )
+			{
+				int maxAwards = int( min( allPlayers.len(), 3 ) )
+				for ( int i = 0; i < maxAwards; i++ )
+					Stats_IncrementStat( allPlayers[ i ], "game_stats", "top3OnTeam", "", 1.0 )
+			}
+			else
+			{
+				for ( int team = 0; team < MAX_TEAMS; team++ )
+				{
+					array<entity> teamPlayers = GetPlayerArrayOfTeam( team )
+					if ( teamPlayers.len() == 0 )
+						continue
+					teamPlayers.sort( compareFunc )
+					int maxAwards = int( min( teamPlayers.len(), 3 ) )
+					for ( int i = 0; i < maxAwards; i++ )
+						Stats_IncrementStat( teamPlayers[ i ], "game_stats", "top3OnTeam", "", 1.0 )
+				}
+			}
+		}
+	}
+
+	// flush all cached combat/match stats BEFORE computing lifetime K/D ratios
 	foreach ( entity player in GetPlayerArray() )
 	{
-		// kd stats
-		// index 0 is most recent game
-		// index 9 is least recent game
+		if ( !IsValid( player ) )
+			continue
+
 		float playerKills = ( player in file.playerKills ) ? file.playerKills[ player ] : 0.0
 		float playerDeaths = ( player in file.playerDeaths ) ? file.playerDeaths[ player ] : 0.0
-		float kdratio_match
-		if ( playerDeaths == 0.0 )
-			kdratio_match = playerKills
-		else
-			kdratio_match = playerKills / playerDeaths
+		float kdratio_match = ( playerDeaths == 0.0 ) ? playerKills : ( playerKills / playerDeaths )
 
 		float playerKillsPvp = ( player in file.playerKillsPvp ) ? file.playerKillsPvp[ player ] : 0.0
 		float playerDeathsPvp = ( player in file.playerDeathsPvp ) ? file.playerDeathsPvp[ player ] : 0.0
-		float kdratiopvp_match
-		if ( playerDeathsPvp == 0.0 )
-			kdratiopvp_match = playerKillsPvp
-		else
-			kdratiopvp_match = playerKillsPvp / playerDeathsPvp
+		float kdratiopvp_match = ( playerDeathsPvp == 0.0 ) ? playerKillsPvp : ( playerKillsPvp / playerDeathsPvp )
+
+		if ( validMode )
+		{
+			if ( playerKills >= 2.0 && kdratio_match >= 2.0 )
+				Stats_IncrementStat( player, "game_stats", "times_kd_2_to_1_by_mode", GAMETYPE, 1.0 )
+			if ( playerKillsPvp >= 2.0 && kdratiopvp_match >= 2.0 )
+				Stats_IncrementStat( player, "game_stats", "times_kd_2_to_1_pvp_by_mode", GAMETYPE, 1.0 )
+		}
+
+		Stats_SaveAllStats( player )
 
 		float totalDeaths = player.GetPersistentVarAsInt( "deathStats.total" ).tofloat()
 		float totalKills = player.GetPersistentVarAsInt( "killStats.total" ).tofloat()
 		float totalDeathsPvp = player.GetPersistentVarAsInt( "deathStats.totalPVP" ).tofloat()
 		float totalKillsPvp = player.GetPersistentVarAsInt( "killStats.totalPVP" ).tofloat()
-		float kdratio_lifetime
-		if ( totalDeaths == 0.0 )
-			kdratio_lifetime = totalKills
-		else
-			kdratio_lifetime = totalKills / totalDeaths
-		float kdratio_lifetimepvp
-		if ( totalDeathsPvp == 0.0 )
-			kdratio_lifetimepvp = totalKillsPvp
-		else
-			kdratio_lifetimepvp = totalKillsPvp / totalDeathsPvp
+		float kdratio_lifetime = ( totalDeaths == 0.0 ) ? totalKills : ( totalKills / totalDeaths )
+		float kdratio_lifetimepvp = ( totalDeathsPvp == 0.0 ) ? totalKillsPvp : ( totalKillsPvp / totalDeathsPvp )
 
-		// shift stats by 1 to make room for new game data
+		// shift stats by 1 to make room for new game data (index 0 = most recent)
 		for ( int i = NUM_GAMES_TRACK_KDRATIO - 2; i >= 0; --i )
 		{
-			player.SetPersistentVar( format( "kdratio_match[%i]", ( i + 1 ) ), player.GetPersistentVar( format("kdratio_match[%i]", i ) ) )
+			player.SetPersistentVar( format( "kdratio_match[%i]", ( i + 1 ) ), player.GetPersistentVar( format( "kdratio_match[%i]", i ) ) )
 			player.SetPersistentVar( format( "kdratiopvp_match[%i]", ( i + 1 ) ), player.GetPersistentVar( format( "kdratiopvp_match[%i]", i ) ) )
 		}
-		// add new game data
 		player.SetPersistentVar( "kdratio_match[0]", kdratio_match )
 		player.SetPersistentVar( "kdratiopvp_match[0]", kdratiopvp_match )
 		player.SetPersistentVar( "kdratio_lifetime", kdratio_lifetime )
 		player.SetPersistentVar( "kdratio_lifetime_pvp", kdratio_lifetimepvp )
-	}
-
-	// award mvp and top 3 in each team
-	if ( !IsFFAGame() )
-	{
-		string gamemode = GameRules_GetGameMode()
-		int functionref( entity, entity ) compareFunc = GameMode_GetScoreCompareFunc( gamemode )
-
-		for( int team = 0; team < MAX_TEAMS; team++ )
-		{
-			array<entity> players = GetPlayerArrayOfTeam( team )
-			if ( compareFunc == null )
-			{
-				printt( "gamemode doesn't have a compare func to get the top 3" )
-				return
-			}
-			players.sort( compareFunc )
-			int maxAwards = int( min( players.len(), 3 ) )
-			for ( int i = 0; i < maxAwards; i++ )
-			{
-				if ( i == 0 )
-					Stats_IncrementStat( players[ i ], "game_stats", "mvp", "", 1.0 )
-				Stats_IncrementStat( players[ i ], "game_stats", "top3OnTeam", "", 1.0 )
-			}
-		}
-
 	}
 }
 

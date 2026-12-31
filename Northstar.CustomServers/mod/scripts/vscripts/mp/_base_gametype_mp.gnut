@@ -20,6 +20,7 @@ global function GetTitanBuildTime
 global function TitanPlayerHotDropsIntoLevel
 
 global function SetRecalculateRespawnAsTitanStartPointCallback
+global function Matchmaking_ChooseJoinTeam
 
 struct {
 	bool killcamsEnabled = true
@@ -93,6 +94,7 @@ void function CodeCallback_OnClientConnectionStarted( entity player )
 	player.s.replacementDropInProgress <- false
 
 	player.s.inGracePeriod <- true
+	player.s.loadoutDirty <- false
 
 	// should I just add these when playing coop?
 	player.s.usedLoadoutCrate <- false
@@ -126,6 +128,64 @@ void function CodeCallback_OnClientConnectionStarted( entity player )
 	InitPassives( player )
 }
 
+int function Matchmaking_ChooseJoinTeam( entity player, int preferredTeam )
+{
+	int imcCount = 0
+	int militiaCount = 0
+	foreach ( entity other in GetPlayerArray() )
+	{
+		if ( !IsValid( other ) || other == player || other.IsBot() )
+			continue
+		if ( !other.hasConnected )
+			continue
+		if ( GetConVarBool( "ns_allow_spectators" ) && IsPrivateMatchSpectator( other ) )
+			continue
+
+		int t = other.GetTeam()
+		if ( t == TEAM_IMC )
+			imcCount++
+		else if ( t == TEAM_MILITIA )
+			militiaCount++
+	}
+
+	if ( imcCount < militiaCount )
+		return TEAM_IMC
+	if ( militiaCount < imcCount )
+		return TEAM_MILITIA
+
+	if ( preferredTeam == TEAM_IMC || preferredTeam == TEAM_MILITIA )
+		return preferredTeam
+
+	int curTeam = player.GetTeam()
+	if ( curTeam == TEAM_IMC || curTeam == TEAM_MILITIA )
+		return curTeam
+
+	return TEAM_IMC
+}
+
+void function AssignPlayerTeamOnJoin( entity player )
+{
+	if ( !IsValid( player ) || !player.IsPlayer() || player.IsBot() )
+		return
+	if ( IsFFAGame() || IsFDMode( GAMETYPE ) )
+		return
+	if ( GAMETYPE == "coliseum" || GAMETYPE == "inf" || GAMETYPE == "hs" || GAMETYPE == "hidden" )
+		return
+	if ( GetConVarBool( "ns_allow_spectators" ) && IsPrivateMatchSpectator( player ) )
+		return
+
+	string uid = player.GetUID()
+	int preferredTeam = ( uid != "" ) ? NSConsumePreferredTeam( uid ) : 0
+
+	int curTeam = player.GetTeam()
+	if ( curTeam != TEAM_IMC && curTeam != TEAM_MILITIA && curTeam != TEAM_UNASSIGNED )
+		return
+
+	int targetTeam = Matchmaking_ChooseJoinTeam( player, preferredTeam )
+	if ( ( targetTeam == TEAM_IMC || targetTeam == TEAM_MILITIA ) && player.GetTeam() != targetTeam )
+		SetTeam( player, targetTeam )
+}
+
 // playerconnected
 void function CodeCallback_OnClientConnectionCompleted( entity player )
 {
@@ -145,6 +205,11 @@ void function CodeCallback_OnClientConnectionCompleted( entity player )
 		// to this if statement when it releases
 		player.SetPersistentVar( "lastFDTitanRef", "" )
 	}
+
+	ClearTitanAvailable( player )
+	ClearRespawnAvailable( player )
+
+	AssignPlayerTeamOnJoin( player )
 
 	player.hasConnected = true
 
@@ -187,7 +252,9 @@ void function CodeCallback_OnClientConnectionCompleted( entity player )
 	// handle spawning late joiners
 	if ( GetGameState() == eGameState.Playing )
 	{
-		if ( RespawnsEnabled() )
+		if ( SpectatePlayerDuringPickLoadout() )
+			thread SpectateTTSMenuPlayer( player )
+		else if ( RespawnsEnabled() )
 		{
 			// likely temp, deffo needs some work
 			if ( Riff_SpawnAsTitan() == 1 )	// spawn as titan
@@ -198,6 +265,30 @@ void function CodeCallback_OnClientConnectionCompleted( entity player )
 		else
 			thread PlayerBecomesSpectator( player )
 	}
+}
+
+void function SpectateTTSMenuPlayer( entity player )
+{
+	player.EndSignal( "OnDestroy" )
+	OnThreadEnd(
+		function() : ( player )
+		{
+			if ( IsValid( player ) )
+			{
+				if ( RespawnsEnabled() )
+				{
+					if ( Riff_SpawnAsTitan() == 1 )
+						thread RespawnAsTitan( player )
+					else
+						RespawnAsPilot( player )
+				}
+				else
+					thread PlayerBecomesSpectator( player )
+			}
+		}
+	)
+
+	player.WaitSignal( "StopSendingTTSMenuCommand" )
 }
 
 void function CodeCallback_OnClientDisconnected( entity player, string reason )
@@ -218,6 +309,9 @@ void function CodeCallback_OnClientDisconnected( entity player, string reason )
 		callbackFunc( player )
 	}
 
+	ClearTitanAvailable( player )
+	ClearRespawnAvailable( player )
+
 	player.Disconnected()
 	player.p.isDisconnected = true
 	player.CleanupMPClasses()
@@ -229,6 +323,8 @@ void function CodeCallback_OnPlayerRespawned( entity player )
 	
 	player.s.respawnCount++
 	player.s.respawnTime = Time()
+	player.s.inGracePeriod = true
+	player.s.loadoutDirty = false
 	ClearRecentDamageHistory( player )
 	
 	player.Signal( "OnRespawned" ) // kill any postdeaththreads that could be running
@@ -298,7 +394,7 @@ void function PostDeathThread_MP( entity player, var damageInfo ) // based on ga
 
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
 	entity inflictor = DamageInfo_GetInflictor( damageInfo )
-	int eHandle = attacker.GetEncodedEHandle()
+	int eHandle = IsValid( attacker ) ? attacker.GetEncodedEHandle() : -1
 	if ( inflictor && ShouldTryUseProjectileReplay( player, attacker, damageInfo, false ) )
 		eHandle = inflictor.GetEncodedEHandle()
 	int methodOfDeath = DamageInfo_GetDamageSourceIdentifier( damageInfo )
@@ -352,7 +448,7 @@ void function PostDeathThread_MP( entity player, var damageInfo ) // based on ga
 		player.AddToPlayerGameStat( PGS_DEATHS, 1 )
 	
 	if ( !file.playerDeathsHidden )
-		Remote_CallFunction_NonReplay( player, "ServerCallback_YouDied", attacker.GetEncodedEHandle(), GetHealthFrac( attacker ), methodOfDeath )
+		Remote_CallFunction_NonReplay( player, "ServerCallback_YouDied", IsValid( attacker ) ? attacker.GetEncodedEHandle() : -1, IsValid( attacker ) ? GetHealthFrac( attacker ) : 0.0, methodOfDeath )
 
 	float deathcamLength = GetDeathCamLength( player )
 	wait deathcamLength
@@ -545,11 +641,15 @@ void function RespawnAsTitan( entity player, bool manualPosition = false )
 	
 		if ( IsValid( titan ) )
 			titan.Destroy() // pilotbecomestitan leaves an npc titan that we need to delete
-		else
+		else if ( IsValid( player ) )
 			RespawnAsPilot( player ) // this is 100% an edgecase, just avoid softlocking if we ever hit it in playable gamestates
 		
-		camera.Fire( "Disable", "!activator", 0, player )
-		camera.Destroy()
+		if ( IsValid( camera ) )
+		{
+			if ( IsValid( player ) )
+				camera.Fire( "Disable", "!activator", 0, player )
+			camera.Destroy()
+		}
 	})
 	
 	waitthread TitanHotDrop( titan, "at_hotdrop_01", spawnpoint.GetOrigin(), spawnpoint.GetAngles(), player, camera ) // do hotdrop anim
@@ -560,7 +660,8 @@ void function RespawnAsTitan( entity player, bool manualPosition = false )
 	
 	// don't make player titan when entity batteryContainer is not valid.
 	// This will prevent a servercrash that sometimes occur when evac is disabled and somebody is calling a titan in the defeat screen.
-	if( IsValid( titan.GetTitanSoul().soul.batteryContainer ) )
+	entity soul = titan.GetTitanSoul()
+	if ( IsValid( soul ) && IsValid( soul.soul.batteryContainer ) )
 		PilotBecomesTitan( player, titan ) // make player titan
 	else
 		print( "batteryContainer is not a valid entity in RespawnAsTitan(). Skipping PilotBecomesTitan()." )
@@ -602,7 +703,7 @@ void function AddToTitanDamageStat( entity victim, var damageInfo )
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
 	float amount = DamageInfo_GetDamage( damageInfo )
 
-	if ( attacker.IsPlayer() && attacker != victim )
+	if ( IsValid( attacker ) && attacker.IsPlayer() && attacker != victim )
 		attacker.AddToPlayerGameStat( file.titanDamageGameStat, amount ) // titan damage on 
 }
 
@@ -611,17 +712,19 @@ void function CheckForAutoTitanDeath( entity victim, entity attacker, var damage
 	if( !IsValid(victim) || !victim.IsTitan() )
 		return
 
+	int attackerEHandle = IsValid( attacker ) ? attacker.GetEncodedEHandle() : -1
+
 	if( !victim.IsPlayer() )
 	{
 		if (GetPetTitanOwner(victim) && GetPetTitanOwner(victim) != attacker)
 			foreach(player in GetPlayerArray())
-				Remote_CallFunction_NonReplay( player, "ServerCallback_OnTitanKilled", attacker.GetEncodedEHandle(), victim.GetEncodedEHandle(), DamageInfo_GetCustomDamageType( damageInfo ), DamageInfo_GetDamageSourceIdentifier( damageInfo ) )
+				Remote_CallFunction_NonReplay( player, "ServerCallback_OnTitanKilled", attackerEHandle, victim.GetEncodedEHandle(), DamageInfo_GetCustomDamageType( damageInfo ), DamageInfo_GetDamageSourceIdentifier( damageInfo ) )
 	}
 	else
 	{
 		if (victim != attacker)
 			foreach(player in GetPlayerArray())
-				Remote_CallFunction_NonReplay( player, "ServerCallback_OnTitanKilled", attacker.GetEncodedEHandle(), victim.GetEncodedEHandle(), DamageInfo_GetCustomDamageType( damageInfo ), DamageInfo_GetDamageSourceIdentifier( damageInfo ) )
+				Remote_CallFunction_NonReplay( player, "ServerCallback_OnTitanKilled", attackerEHandle, victim.GetEncodedEHandle(), DamageInfo_GetCustomDamageType( damageInfo ), DamageInfo_GetDamageSourceIdentifier( damageInfo ) )
 	}
 }
 

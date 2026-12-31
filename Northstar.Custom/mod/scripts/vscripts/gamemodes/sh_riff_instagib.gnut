@@ -49,7 +49,9 @@ void function InstagibUpdateWeapons( entity player )
 	foreach( entity weapon in player.GetMainWeapons() )
 		player.TakeWeaponNow( weapon.GetWeaponClassName() )
 	
-	player.TakeWeaponNow( player.GetOffhandWeapon( OFFHAND_RIGHT ).GetWeaponClassName() )
+	entity ordnance = player.GetOffhandWeapon( OFFHAND_RIGHT )
+	if ( IsValid( ordnance ) )
+		player.TakeWeaponNow( ordnance.GetWeaponClassName() )
 	if ( !HasOffhandWeapon( player, "mp_weapon_grenade_sonar" ) )
 		player.GiveOffhandWeapon( "mp_weapon_grenade_sonar", OFFHAND_RIGHT )
 		
@@ -58,9 +60,12 @@ void function InstagibUpdateWeapons( entity player )
 
 void function InstagibCycleWeaponsForKill( entity victim, entity attacker, var damageInfo )
 {
-	if ( !victim.IsPlayer() || !attacker.IsPlayer() || victim == attacker )
+	if ( !IsValid( victim ) || !IsValid( attacker ) || !victim.IsPlayer() || !attacker.IsPlayer() || victim == attacker )
 		return
 	
+	if ( !( attacker in file.playerWeapons ) )
+		file.playerWeapons[ attacker ] <- 0
+
 	file.playerWeapons[ attacker ] = ( file.playerWeapons[ attacker ] + 1 ) % file.instagibWeapons.len()
 	InstagibUpdateWeapons( attacker )
 }

@@ -255,6 +255,9 @@ entity function Grenade_Launch( entity weapon, vector attackPos, vector throwVel
 	}
 
 	Grenade_OnPlayerNPCTossGrenade_Common( weapon, frag )
+	#if SERVER && MP
+		CombatLog_OnGrenadeLaunched( weapon, frag, attackPos )
+	#endif
 
 	return frag
 }

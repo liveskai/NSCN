@@ -70,6 +70,11 @@ void function CodeCallback_DamagePlayerOrNPC( entity ent, var damageInfo )
 	bool entIsPlayer = ent.IsPlayer()
 	bool entIsTitan = ent.IsTitan()
 	bool entIsNPC = ent.IsNPC()
+	// Stack-local: a trap may synchronously replace this hit with another TakeDamage.
+	#if SERVER && MP
+		bool observeCombat = CombatLog_IsEnabled()
+		float combatIncoming = observeCombat ? DamageInfo_GetDamage( damageInfo ) : 0.0
+	#endif
 
 	entity attacker = DamageInfo_GetAttacker( damageInfo )
 	entity inflictor = DamageInfo_GetInflictor( damageInfo )
@@ -274,10 +279,28 @@ void function CodeCallback_DamagePlayerOrNPC( entity ent, var damageInfo )
 	int damageSourceId = DamageInfo_GetDamageSourceIdentifier( damageInfo )
 	if ( damageSourceId in shGlobal.damageSourceIdCallbacks )
 	{
+		#if SERVER && MP
+			// Energy Siphon writes shields even on a zero-damage ally hit. The stock
+			// heal callback reports the missing shield, not the amount restored.
+			entity siphonTarget = null
+			int siphonBefore = -1
+			if ( CombatLog_IsEnabled() && damageSourceId == eDamageSourceId.mp_titanweapon_stun_laser && attackerIsTitan )
+			{
+				siphonTarget = attacker.GetTeam() == ent.GetTeam() ? ent : attacker
+				if ( siphonTarget.IsTitan() && IsValid( siphonTarget.GetTitanSoul() ) )
+					siphonBefore = siphonTarget.GetTitanSoul().GetShieldHealth()
+			}
+		#endif
 		foreach ( callbackFunc in shGlobal.damageSourceIdCallbacks[ damageSourceId ] )
 		{
 			callbackFunc( ent, damageInfo )
 		}
+		#if SERVER && MP
+			if ( siphonBefore >= 0 && IsValid( siphonTarget ) )
+				CombatLog_OnHeal( siphonTarget, attacker, siphonTarget.GetHealth(), siphonBefore, "energy_siphon" )
+			if ( observeCombat )
+				CombatLog_OnPostDamageCallbacks( ent, damageInfo )
+		#endif
 	}
 	#if VERBOSE_DAMAGE_PRINTOUTS
 		printt( "    after damageSourceID callbacks:", DamageInfo_GetDamage( damageInfo ) )
@@ -285,7 +308,14 @@ void function CodeCallback_DamagePlayerOrNPC( entity ent, var damageInfo )
 	if ( DamageInfo_GetDamage( damageInfo ) == 0 )
 		return
 
+	#if SERVER && MP
+		float beforeFinal = observeCombat ? DamageInfo_GetDamage( damageInfo ) : 0.0
+	#endif
 	RunClassDamageFinalCallbacks( ent, damageInfo )
+	#if SERVER && MP
+		if ( observeCombat && DamageInfo_GetDamage( damageInfo ) < beforeFinal )
+			CombatLog_OnMitigation( ent, damageInfo, beforeFinal, ent.e.blockActive ? "blocking_final" : "class_final" )
+	#endif
 
 	#if VERBOSE_DAMAGE_PRINTOUTS
 		printt( "    after class damage final callbacks:", DamageInfo_GetDamage( damageInfo ) )
@@ -293,6 +323,10 @@ void function CodeCallback_DamagePlayerOrNPC( entity ent, var damageInfo )
 	if ( DamageInfo_GetDamage( damageInfo ) == 0 )
 		return
 
+	#if SERVER && MP
+		if ( observeCombat )
+			beforeFinal = DamageInfo_GetDamage( damageInfo )
+	#endif
 	// Added via AddEntityCallback_OnFinalDamaged
 	foreach ( callbackFunc in ent.e.entFinalDamageCallbacks )
 	{
@@ -301,6 +335,10 @@ void function CodeCallback_DamagePlayerOrNPC( entity ent, var damageInfo )
 
 	#if VERBOSE_DAMAGE_PRINTOUTS
 		printt( "    afterAddEntityCallback_OnFinalDamaged callbacks:", DamageInfo_GetDamage( damageInfo ) )
+	#endif
+	#if SERVER && MP
+		if ( observeCombat && DamageInfo_GetDamage( damageInfo ) < beforeFinal )
+			CombatLog_OnMitigation( ent, damageInfo, beforeFinal, "entity_final" )
 	#endif
 
 	if ( DamageInfo_GetDamage( damageInfo ) == 0 )
@@ -312,11 +350,24 @@ void function CodeCallback_DamagePlayerOrNPC( entity ent, var damageInfo )
 	float savedDamage = DamageInfo_GetDamage( damageInfo )
 
 	TitanDamage titanDamage
+	#if SERVER && MP
+		int pilotShield = observeCombat && entIsPlayer && !entIsTitan ? ent.GetShieldHealth() : 0
+	#endif
 	if ( entIsPlayer )
 	{
 		PlayerTookDamage( ent, damageInfo, attacker, inflictor, damageSourceId, titanDamage )
+		#if SERVER && MP
+			if ( observeCombat && !entIsTitan )
+				pilotShield = maxint( 0, pilotShield - ent.GetShieldHealth() )
+		#endif
 		if ( DamageInfo_GetDamage( damageInfo ) == 0 && entIsTitan )
 		{
+			#if SERVER && MP
+				if ( observeCombat )
+					CombatLog_OnDamage( ent, damageInfo, combatIncoming, float( titanDamage.shieldDamage ), titanDamage.doomedNow )
+				if ( titanDamage.shieldDamage > 0 )
+					Matchmaker_OnEntityDamaged( ent, damageInfo, float( titanDamage.shieldDamage ) )
+			#endif
 			EarnMeterDamageConversion( damageInfo, attacker, ent, 0, titanDamage )
 			return
 		}
@@ -416,7 +467,7 @@ void function CodeCallback_DamagePlayerOrNPC( entity ent, var damageInfo )
 	{
 		TitanDamageFlinch( ent, damageInfo )
 
-		if ( TitanDamageRewardsTitanCoreTime() && entIsPlayer && attacker.GetTeam() != ent.GetTeam() )
+		if ( TitanDamageRewardsTitanCoreTime() && entIsPlayer && IsValid( attacker ) && attacker.GetTeam() != ent.GetTeam() )
 			AddCreditToTitanCoreBuilderForTitanDamageReceived( ent, savedDamage )
 	}
 
@@ -431,15 +482,22 @@ void function CodeCallback_DamagePlayerOrNPC( entity ent, var damageInfo )
 	RunClassPostDamageCallbacks( ent, damageInfo )
 
 	#if SERVER && MP
+		if ( observeCombat )
+			CombatLog_OnDamage( ent, damageInfo, combatIncoming, float( entIsTitan ? titanDamage.shieldDamage : pilotShield ), titanDamage.doomedNow )
 		Stats_OnPlayerDidDamage( ent, damageInfo )
+		Matchmaker_OnEntityDamaged( ent, damageInfo, float( titanDamage.shieldDamage ) )
 		PIN_DamageDone( attacker, ent, DamageInfo_GetDamage( damageInfo ) )
 	#endif
 
-	attacker.Signal( "DamagedPlayerOrNPC" )
+	if ( IsValid( attacker ) )
+		attacker.Signal( "DamagedPlayerOrNPC" )
 }
 
 void function EarnMeterDamageConversion( var damageInfo, entity attacker, entity ent, float savedDamage, TitanDamage titanDamage )
 {
+	if ( !IsValid( attacker ) )
+		return
+
 	if ( !(DamageInfo_GetCustomDamageType( damageInfo ) & DF_DOOMED_HEALTH_LOSS) )
 	{
 		bool shouldGiveTimerCredit = file.ShouldGiveTimerCreditGameModeRules( attacker, ent, damageInfo )
@@ -576,11 +634,15 @@ void function SetTitanMeterGainScale( float scalar )
 #if MP
 void function UpdateAccumulatedDamageAfterDelay( entity attacker )
 {
+	attacker.EndSignal( "OnDestroy" )
 	attacker.EndSignal( "OnDeath" )
 	attacker.Signal( "UpdateAccumulatedDamageAfterDelay" )
 	attacker.EndSignal( "UpdateAccumulatedDamageAfterDelay" )
 
 	wait 0.25
+
+	if ( !( attacker in file.playerAccumulatedDamageData ) )
+		return
 
 	AccumulatedDamageData damageData = file.playerAccumulatedDamageData[attacker]
 
@@ -599,6 +661,9 @@ void function SetGameModeRulesEarnMeterOnDamage( void functionref( entity, entit
 
 bool function ShouldGiveTimerCredit_Default( entity player, entity victim, var damageInfo )
 {
+	if ( !IsValid( player ) )
+		return false
+
 	if ( player == victim )
 		return false
 
@@ -874,6 +939,9 @@ bool function ShouldPlayEMPEffectEvenWhenDamageIsZero( entity ent, entity attack
 
 void function CodeCallback_OnPlayerGrappled( entity player, entity victim )
 {
+	#if SERVER && MP
+		CombatLog_OnPlayerGrappled( player, victim )
+	#endif
 	if ( victim.GetTeam() != player.GetTeam() )
 	{
 		if ( victim.p.lastGrappledTime + TITAN_GRAPPLE_DEBOUNCE_TIME < Time() )

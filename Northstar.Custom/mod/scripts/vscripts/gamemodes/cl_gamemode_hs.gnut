@@ -30,7 +30,11 @@ void function ServerCallback_ShowHideAndSeekCountdown( float endTime )
 
 void function ServerCallback_AnnounceHideAndSeekRole()
 {
-	if ( GetLocalViewPlayer().GetTeam() == HIDEANDSEEK_TEAM_SEEKER )
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
+
+	if ( localPlayer.GetTeam() == HIDEANDSEEK_TEAM_SEEKER )
 	{
 		AnnouncementData announcement = Announcement_Create( "#HIDEANDSEEK_YOU_ARE_SEEKER" )
 		Announcement_SetSubText( announcement, Localize( "#HIDEANDSEEK_SEEKER_DESC", GetCurrentPlaylistVarFloat( "hideandseek_hiding_time", 60.0 ).tostring() ) )
@@ -39,7 +43,7 @@ void function ServerCallback_AnnounceHideAndSeekRole()
 		Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 		Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 		Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-		AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+		AnnouncementFromClass( localPlayer, announcement )
 	}
 	else
 	{
@@ -50,12 +54,16 @@ void function ServerCallback_AnnounceHideAndSeekRole()
 		Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 		Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 		Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-		AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+		AnnouncementFromClass( localPlayer, announcement )
 	}
 }
 
 void function ServerCallback_SeekersIncoming()
 {
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
+
 	AnnouncementData announcement = Announcement_Create( "#HIDEANDSEEK_SEEKERS_INCOMING" )
 	Announcement_SetSubText( announcement, "#HIDEANDSEEK_DONT_GET_FOUND" )
 	Announcement_SetTitleColor( announcement, <1,0,0> )
@@ -63,20 +71,28 @@ void function ServerCallback_SeekersIncoming()
 	Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+	AnnouncementFromClass( localPlayer, announcement )
 }
 
 void function ServerCallback_LastHiderAlive()
 {
-	if ( GetLocalViewPlayer().GetTeam() == HIDEANDSEEK_TEAM_SEEKER )
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
+
+	if ( localPlayer.GetTeam() == HIDEANDSEEK_TEAM_SEEKER )
 	{
-		AnnouncementData announcement = Announcement_Create( Localize( "#HIDEANDSEEK_GET_LAST_HIDER", GetPlayerArrayOfTeam_Alive( HIDEANDSEEK_TEAM_HIDER )[ 0 ].GetPlayerName() ) )
+		array<entity> aliveHiders = GetPlayerArrayOfTeam_Alive( HIDEANDSEEK_TEAM_HIDER )
+		if ( aliveHiders.len() == 0 )
+			return
+
+		AnnouncementData announcement = Announcement_Create( Localize( "#HIDEANDSEEK_GET_LAST_HIDER", aliveHiders[ 0 ].GetPlayerName() ) )
 		Announcement_SetTitleColor( announcement, <1,0,0> )
 		Announcement_SetPurge( announcement, true )
 		Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 		Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 		Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-		AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+		AnnouncementFromClass( localPlayer, announcement )
 	}
 	else
 	{
@@ -87,7 +103,7 @@ void function ServerCallback_LastHiderAlive()
 		Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 		Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 		Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-		AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+		AnnouncementFromClass( localPlayer, announcement )
 	}
 }
 

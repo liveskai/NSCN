@@ -29,11 +29,21 @@ void function ServerCallback_YouAreInfected_Threaded()
 {
 	// heavily based on mfd code
 	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
+
+	localPlayer.EndSignal( "OnDestroy" )
 	
 	while ( !IsValid( localPlayer.GetCockpit() ) )
+	{
 		WaitFrame()
+		if ( !IsValid( localPlayer ) )
+			return
+	}
 	
-	StartParticleEffectOnEntity( localPlayer.GetCockpit(), GetParticleSystemIndex( $"P_MFD" ), FX_PATTACH_ABSORIGIN_FOLLOW, -1 )
+	entity cockpit = localPlayer.GetCockpit()
+	if ( IsValid( cockpit ) )
+		StartParticleEffectOnEntity( cockpit, GetParticleSystemIndex( $"P_MFD" ), FX_PATTACH_ABSORIGIN_FOLLOW, -1 )
 	EmitSoundOnEntity( localPlayer, "UI_InGame_MarkedForDeath_PlayerMarked"  )
 	HideEventNotification()
 	AnnouncementData announcement = Announcement_Create( "#INFECTION_YOU_ARE_INFECTED" )
@@ -49,6 +59,9 @@ void function ServerCallback_YouAreInfected_Threaded()
 void function ServerCallback_AnnounceFirstInfected( int survivorEHandle )
 {
 	entity player = GetEntityFromEncodedEHandle( survivorEHandle )
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( player ) || !IsValid( localPlayer ) )
+		return
 
 	AnnouncementData announcement = Announcement_Create( Localize( "#INFECTION_FIRST_INFECTED", player.GetPlayerName() ) )
 	//Announcement_SetSubText( announcement, "#INFECTION_KILL_LAST_SURVIVOR" )
@@ -57,16 +70,19 @@ void function ServerCallback_AnnounceFirstInfected( int survivorEHandle )
 	Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+	AnnouncementFromClass( localPlayer, announcement )
 }
 
 void function ServerCallback_AnnounceLastSurvivor( int survivorEHandle )
 {
 	entity player = GetEntityFromEncodedEHandle( survivorEHandle )
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( player ) || !IsValid( localPlayer ) )
+		return
 
 	string announcementString = Localize( "#INFECTION_LAST_SURVIVOR", player.GetPlayerName() )
 	string announcementSubString = "#INFECTION_KILL_LAST_SURVIVOR"
-	if ( player == GetLocalViewPlayer() )
+	if ( player == localPlayer )
 	{
 		announcementString = "#INFECTION_YOU_ARE_LAST_SURVIVOR"
 		announcementSubString = "#INFECTION_SURVIVE_LAST_SURVIVOR"
@@ -79,5 +95,5 @@ void function ServerCallback_AnnounceLastSurvivor( int survivorEHandle )
 	Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+	AnnouncementFromClass( localPlayer, announcement )
 }

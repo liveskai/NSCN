@@ -429,7 +429,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC3_PRIME_LEGION:
 		case ET_DLC5_PRIME_TONE:
 		case ET_DLC5_PRIME_RONIN:
-			Assert( refParam != "" )
 			if ( refParam == "" || !ItemDefined( refParam ) )
 				return
 
@@ -442,7 +441,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC1_RONIN:
 		case ET_DLC1_TONE:
 		case ET_DLC1_LEGION:
-			Assert( refParam != "" )
 			if ( refParam == "" )
 				return
 
@@ -455,7 +453,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC3_RONIN:
 		case ET_DLC3_TONE:
 		case ET_DLC3_LEGION:
-			Assert( refParam != "" )
 			if ( refParam == "" )
 				return
 
@@ -468,7 +465,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC5_RONIN:
 		case ET_DLC5_TONE:
 		case ET_DLC5_LEGION:
-			Assert( refParam != "" )
 			if ( refParam == "" )
 				return
 
@@ -525,7 +521,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC7_EVA8_WARPAINT:
 		case ET_DLC7_WINGMAN_WARPAINT:
 		case ET_DLC7_ARCHER_WARPAINT:
-			Assert( refParam != "" )
 			if ( refParam == "" )
 				return
 
@@ -544,7 +539,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC8_DEVOTION_WARPAINT:
 		case ET_DLC8_MOZAMBIQUE_WARPAINT:
 		case ET_DLC8_THUNDERBOLT_WARPAINT:
-			Assert( refParam != "" )
 			if ( refParam == "" )
 				return
 		
@@ -564,7 +558,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC9_R201_WARPAINT:
 		case ET_DLC9_CAR_WARPAINT:
 		case ET_DLC9_SPITFIRE_WARPAINT:
-			Assert( refParam != "" )
 			if ( refParam == "" )
 				return
 
@@ -581,7 +574,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC10_ALTERNATOR_WARPAINT:
 		case ET_DLC10_SOFTBALL_WARPAINT:
 		case ET_DLC10_EPG1_WARPAINT:
-			Assert( refParam != "" )
 			if ( refParam == "" )
 				return
 
@@ -598,7 +590,6 @@ void function StoreUpdatePIN( entity player, int entitlementId, string refParam 
 		case ET_DLC11_COLDWAR_WARPAINT:
 		case ET_DLC11_R97_WARPAINT:
 		case ET_DLC11_R101_WARPAINT:
-			Assert( refParam != "" )
 			if ( refParam == "" )
 				return
 
@@ -613,7 +604,16 @@ bool function ClientCommand_StoreSetNewItemStatus( entity player, array<string> 
 	if( args.len() < 1 ) 
 		return true
 	
-	int entitlementId = int( args[0] )
+	int entitlementId
+	try
+	{
+		entitlementId = int( args[0] )
+	}
+	catch ( ex )
+	{
+		return true
+	}
+
 	string refParam
 	string parentRefParam
 
@@ -750,7 +750,6 @@ bool function StoreSetNewItemStatus( entity player, int entitlementId, string re
 		case ET_DLC3_PRIME_LEGION:
 		case ET_DLC5_PRIME_TONE:
 		case ET_DLC5_PRIME_RONIN:
-			Assert( refParam != "" )
 			if ( refParam == "" || !ItemDefined( refParam ) )
 				return false
 
@@ -775,8 +774,7 @@ bool function StoreSetNewItemStatus( entity player, int entitlementId, string re
 		case ET_DLC1_LEGION:
 		case ET_DLC3_LEGION:
 		case ET_DLC5_LEGION:
-			Assert( refParam != "" )
-			if ( refParam == "" )
+			if ( refParam == "" || !ItemDefined( refParam ) )
 				return false
 
 			foreach ( ref in file.customizationRefs[ entitlementId ] )
@@ -863,11 +861,9 @@ bool function StoreSetNewItemStatus( entity player, int entitlementId, string re
 		case ET_DLC11_COLDWAR_WARPAINT:
 		case ET_DLC11_R97_WARPAINT:
 		case ET_DLC11_R101_WARPAINT:
-			Assert( refParam != "" )
 			if ( refParam == "" || !ItemDefined( refParam ) )
 				return false
 
-			Assert( parentRefParam != "" )
 			if ( parentRefParam == "" || !ItemDefined( parentRefParam ) )
 				return false
 

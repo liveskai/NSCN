@@ -633,7 +633,18 @@ void function SetPlayerPersistentVarWithoutValidation( entity player, string loa
 	string persistentLoadoutString = BuildPersistentVarAccessorString( loadoutType, loadoutIndex, propertyName )
 
 	if ( GetPersistentLoadoutPropertyType( propertyName ) == "int" )
-		player.SetPersistentVar( persistentLoadoutString, int( value ) )
+	{
+		int intValue
+		try
+		{
+			intValue = int( value )
+		}
+		catch ( ex )
+		{
+			return
+		}
+		player.SetPersistentVar( persistentLoadoutString, intValue )
+	}
 	else
 		player.SetPersistentVar( persistentLoadoutString, value )
 }
@@ -3181,6 +3192,11 @@ string function Loadouts_GetSetFileForRequestedClass( entity player )
 		if ( player.p.usingLoadoutCrate )
 			return true
 
+		#if MP
+		if ( LoadoutsMP_HasOverrideAllowChangeLoadout( player ) )
+			return true
+		#endif
+
 		return false
 	}
 
@@ -3342,7 +3358,7 @@ string function Loadouts_GetSetFileForRequestedClass( entity player )
 		#endif
 			loadout = GetTitanLoadoutFromPersistentData( player, loadoutIndex )
 
-		OverwriteLoadoutWithDefaultsForSetFile_ExceptSpecialAndAntiRodeo( loadout )
+		OverwriteLoadoutWithDefaultsForSetFile_ExceptSpecialAndAntiRodeo( loadout, player )
 
 		if ( player.IsBot() && !player.IsPlayback() )
 			OverrideBotTitanLoadout( loadout )

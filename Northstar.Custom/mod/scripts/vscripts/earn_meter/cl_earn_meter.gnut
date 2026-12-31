@@ -373,9 +373,13 @@ void function EarnMeter_Update()
 				break
 
 			entity titan = player.GetPetTitan()
-			string settingsName = PlayerSettingsIndexToName( titan.GetTitanSoul().GetPlayerSettingsNum() )
+			entity soul = titan.GetTitanSoul()
+			if ( !IsValid( soul ) )
+				break
 
-			RuiSetBool( file.earnMeterRui, "isPetDoomed", titan.GetTitanSoul().IsDoomed() )
+			string settingsName = PlayerSettingsIndexToName( soul.GetPlayerSettingsNum() )
+
+			RuiSetBool( file.earnMeterRui, "isPetDoomed", soul.IsDoomed() )
 			RuiTrackFloat( file.earnMeterRui, "earnedFrac", titan, RUI_TRACK_HEALTH )
 			RuiTrackFloat( file.earnMeterRui, "ownedFrac", titan, RUI_TRACK_HEALTH )
 			RuiSetFloat( file.earnMeterRui, "rewardFrac", 0.0 )

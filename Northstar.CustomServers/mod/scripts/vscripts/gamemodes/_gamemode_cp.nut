@@ -312,10 +312,14 @@ void function CapturePointForTeam(HardpointStruct hardpoint, int Team)
 
 	foreach(entity player in allCappers)
 	{
+		if ( !IsValid( player ) )
+			continue
 		if(player.IsPlayer()){
 			AddPlayerScore(player,"ControlPointCapture")
 			player.AddToPlayerGameStat(PGS_ASSAULT_SCORE,POINTVALUE_HARDPOINT_CAPTURE)
 			UpdatePlayerScoreForChallenge(player,POINTVALUE_HARDPOINT_CAPTURE,0)
+			if ( player.GetTeam() == Team )
+				Matchmaker_OnPointCaptured( player )
 		}
 	}
 }
@@ -338,10 +342,17 @@ void function GamemodeCP_RemovePlayer(entity player)
 		delete file.playerAssaultPoints[player]
 	if(player in file.playerDefensePoints)
 		delete file.playerDefensePoints[player]
-	foreach(index,CP_PlayerStruct playerStruct in file.players)
+	foreach(HardpointStruct hardpoint in file.hardpoints)
 	{
-		if(playerStruct.player==player)
-			file.players.remove(index)
+		while ( hardpoint.imcCappers.contains( player ) )
+			hardpoint.imcCappers.removebyvalue( player )
+		while ( hardpoint.militiaCappers.contains( player ) )
+			hardpoint.militiaCappers.removebyvalue( player )
+	}
+	for ( int i = file.players.len() - 1; i >= 0; i-- )
+	{
+		if ( file.players[i].player == player )
+			file.players.remove(i)
 	}
 }
 
@@ -382,6 +393,7 @@ void function PlayerThink(CP_PlayerStruct player)
 				if(hardpointBelongsToPlayerTeam)
 				{
 					player.timeOnPoints[index] += deltaTime
+					Matchmaker_AddDefenseTime( player.player, deltaTime )
 					if(player.timeOnPoints[index]>=10)
 					{
 						player.timeOnPoints[index] -= 10
@@ -409,15 +421,28 @@ void function PlayerThink(CP_PlayerStruct player)
 
 void function SetCapperAmount( table<int, table<string, int> > capStrength, array<entity> entities )
 {
-	foreach(entity p in entities)
+	for ( int i = entities.len() - 1; i >= 0; i-- )
 	{
-		if ( p.IsPlayer() && p.IsTitan() )
+		entity p = entities[i]
+		if ( !IsValid( p ) )
 		{
-			capStrength[p.GetTeam()]["titans"] += 1
+			entities.remove( i )
+			continue
 		}
-		else if ( p.IsPlayer() )
+		if ( !p.IsPlayer() )
+			continue
+
+		int team = p.GetTeam()
+		if ( !( team in capStrength ) )
+			continue
+
+		if ( p.IsTitan() )
 		{
-			capStrength[p.GetTeam()]["pilots"] += 1
+			capStrength[team]["titans"] += 1
+		}
+		else
+		{
+			capStrength[team]["pilots"] += 1
 		}
 	}
 }
@@ -585,6 +610,8 @@ void function HardpointThink( HardpointStruct hardpoint )
 
 						foreach(entity player in allCappers)
 						{
+							if ( !IsValid( player ) )
+								continue
 							if(player.IsPlayer())
 							{
 								AddPlayerScore(player,"ControlPointAmped")
@@ -606,15 +633,17 @@ void function HardpointThink( HardpointStruct hardpoint )
 				AddTeamScore( hardpointEnt.GetTeam(), 1 )
 		}
 
-		foreach(entity player in hardpoint.imcCappers)
+		for ( int i = hardpoint.imcCappers.len() - 1; i >= 0; i-- )
 		{
-			if(DistanceSqr(player.GetOrigin(),hardpointEnt.GetOrigin())>1200000)
-				FindAndRemove(hardpoint.imcCappers,player)
+			entity player = hardpoint.imcCappers[i]
+			if ( !IsValid( player ) || DistanceSqr( player.GetOrigin(), hardpointEnt.GetOrigin() ) > 1200000 )
+				hardpoint.imcCappers.remove( i )
 		}
-		foreach(entity player in hardpoint.militiaCappers)
+		for ( int i = hardpoint.militiaCappers.len() - 1; i >= 0; i-- )
 		{
-			if(DistanceSqr(player.GetOrigin(),hardpointEnt.GetOrigin())>1200000)
-				FindAndRemove(hardpoint.militiaCappers,player)
+			entity player = hardpoint.militiaCappers[i]
+			if ( !IsValid( player ) || DistanceSqr( player.GetOrigin(), hardpointEnt.GetOrigin() ) > 1200000 )
+				hardpoint.militiaCappers.remove( i )
 		}
 
 
@@ -654,12 +683,22 @@ void function TrackChevronStates()
 
 void function OnHardpointEntered( entity trigger, entity player )
 {
+	if ( !IsValid( player ) || !player.IsPlayer() )
+		return
+
+	int team = player.GetTeam()
+	if ( !IsIMCOrMilitiaTeam( team ) )
+		return
+
 	HardpointStruct hardpoint
 	foreach ( HardpointStruct hardpointStruct in file.hardpoints )
 		if ( hardpointStruct.trigger == trigger )
 			hardpoint = hardpointStruct
 
-	if ( player.GetTeam() == TEAM_IMC )
+	if ( !IsValid( hardpoint.hardpoint ) )
+		return
+
+	if ( team == TEAM_IMC )
 		hardpoint.imcCappers.append( player )
 	else
 		hardpoint.militiaCappers.append( player )
@@ -673,15 +712,19 @@ void function OnHardpointEntered( entity trigger, entity player )
 
 void function OnHardpointLeft( entity trigger, entity player )
 {
+	if ( !IsValid( player ) || !player.IsPlayer() )
+		return
+
 	HardpointStruct hardpoint
 	foreach ( HardpointStruct hardpointStruct in file.hardpoints )
 		if ( hardpointStruct.trigger == trigger )
 			hardpoint = hardpointStruct
 
-	if ( player.GetTeam() == TEAM_IMC )
-		FindAndRemove( hardpoint.imcCappers, player )
-	else
-		FindAndRemove( hardpoint.militiaCappers, player )
+	if ( !IsValid( hardpoint.hardpoint ) )
+		return
+
+	FindAndRemove( hardpoint.imcCappers, player )
+	FindAndRemove( hardpoint.militiaCappers, player )
 	foreach(CP_PlayerStruct playerStruct in file.players)
 		if(playerStruct.player == player)
 		{

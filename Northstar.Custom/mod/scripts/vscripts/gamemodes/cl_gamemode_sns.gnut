@@ -31,6 +31,10 @@ void function ServerCallback_AnnounceKillLeaderBankrupt( int leaderEHandle, int 
 {
 	entity player = GetEntityFromEncodedEHandle( leaderEHandle )
 	entity killer = GetEntityFromEncodedEHandle( killerEHandle )
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( player ) || !IsValid( killer ) || !IsValid( localPlayer ) )
+		return
+
 	AnnouncementData announcement = Announcement_Create( "#SNS_LEADER_BANKRUPT" )
 	Announcement_SetSubText( announcement, Localize( "#SNS_LEADER_BANKRUPT_SUB", player.GetPlayerName(), killer.GetPlayerName()))
 	Announcement_SetTitleColor( announcement, <1,1,0> )
@@ -38,12 +42,16 @@ void function ServerCallback_AnnounceKillLeaderBankrupt( int leaderEHandle, int 
 	Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+	AnnouncementFromClass( localPlayer, announcement )
 }
 
 void function ServerCallback_AnnounceBankrupt(int killerEHandle)
 {
 	entity killer = GetEntityFromEncodedEHandle( killerEHandle )
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( killer ) || !IsValid( localPlayer ) )
+		return
+
 	AnnouncementData announcement = Announcement_Create( "#SNS_BANKRUPT" )
 	Announcement_SetSubText( announcement, Localize( "#SNS_BANKRUPT_SUB", killer.GetPlayerName() ))
 	Announcement_SetTitleColor( announcement, <1,0,0> )
@@ -51,5 +59,5 @@ void function ServerCallback_AnnounceBankrupt(int killerEHandle)
 	Announcement_SetPriority( announcement, 200 ) //Be higher priority than Titanfall ready indicator etc
 	Announcement_SetSoundAlias( announcement, SFX_HUD_ANNOUNCE_QUICK )
 	Announcement_SetStyle( announcement, ANNOUNCEMENT_STYLE_QUICK )
-	AnnouncementFromClass( GetLocalViewPlayer(), announcement )
+	AnnouncementFromClass( localPlayer, announcement )
 }

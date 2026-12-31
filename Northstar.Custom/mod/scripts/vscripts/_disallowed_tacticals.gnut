@@ -31,11 +31,11 @@ void function ReplacePlayerTactical( entity player )
 	UpdateDisallowedTacticalList()
 	if ( file.disallowedTacticals.len() == 0 )
 		return
-    array<entity> offhand = player.GetOffhandWeapons()
+    entity tactical = player.GetOffhandWeapon( OFFHAND_SPECIAL )
 
-    if ( file.disallowedTacticals.contains( offhand[1].GetWeaponClassName() ) )
+    if ( IsValid( tactical ) && file.disallowedTacticals.contains( tactical.GetWeaponClassName() ) )
     {
-        player.TakeOffhandWeapon( 1 )
+        player.TakeOffhandWeapon( OFFHAND_SPECIAL )
         if ( file.disallowedTacticalReplacement != ""){
             player.GiveOffhandWeapon( file.disallowedTacticalReplacement, OFFHAND_SPECIAL )
             SendHudMessage( player, "Restricted tactical was replaced", -1, 0.4, 255, 255, 255, 255, 0.15, 3.0, 0.5 )

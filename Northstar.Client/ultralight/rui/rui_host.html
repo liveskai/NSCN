@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<title>NSCN Ultralight 2D RUI Host</title>
+	<link rel="stylesheet" href="rui.css" />
+</head>
+<body>
+	<div id="rui-stage" aria-hidden="true"></div>
+	<script src="rui_engine.js"></script>
+	<script src="templates/core_ui.js"></script>
+	<script>
+		// 3D cockpit/targetinfo/world views load with ?3d=1 and only render __rui_text, so skip
+		// scanning mod templates from disk mid-combat (avoids disk I/O hitch and redundant claimAsset calls).
+		if (window.location.search.indexOf("3d=1") === -1 &&
+			window.NscnRui && typeof window.NscnRui.loadModTemplates === "function") {
+			window.NscnRui.loadModTemplates();
+		}
+	</script>
+</body>
+</html>

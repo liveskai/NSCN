@@ -384,6 +384,9 @@ string function StatToTimeString( string category, string alias, string weapon =
 
 string function HoursToTimeString( float savedHours )
 {
+	if ( !( savedHours >= 0.0 ) || ( savedHours - savedHours ) != 0.0 )
+		return Localize( "#STATS_TIME_STRING_M", 0 )
+
 	string timeString
 	local minutes = floor( savedHours * 60.0 )
 
@@ -444,7 +447,7 @@ string function HoursToTimeString( float savedHours )
 	}
 	else
 	{
-		Assert( 0, "Unhandled time string creation case" )
+		timeString = Localize( "#STATS_TIME_STRING_M", 0 )
 	}
 
 	return timeString
@@ -452,26 +455,20 @@ string function HoursToTimeString( float savedHours )
 
 string function PieChartHoursToTimeString( float savedHours, string pieChartHeader, string pieChartPercent )
 {
+	if ( !( savedHours >= 0.0 ) || ( savedHours - savedHours ) != 0.0 )
+		return Localize( "#STATS_TIME_STRING_M_PIECHART", 0, Localize( pieChartHeader ), pieChartPercent )
+
 	string timeString
 	local minutes = floor( savedHours * 60.0 )
 
 	if ( minutes < 0 )
 		minutes = 0
 
-	int days = 0
-	int hours = 0
+	int days = int( floor( minutes / 1440 ) )
+	minutes = minutes % 1440
 
-	while ( minutes >= 1440 )
-	{
-		minutes -= 1440
-		days++
-	}
-
-	while ( minutes >= 60 )
-	{
-		minutes -= 60
-		hours++
-	}
+	int hours = int( floor( minutes / 60 ) )
+	minutes = minutes % 60
 
 	if ( days > 0 && hours > 0 && minutes > 0 )
 	{
@@ -503,7 +500,7 @@ string function PieChartHoursToTimeString( float savedHours, string pieChartHead
 	}
 	else
 	{
-		Assert( 0, "Unhandled time string creation case" )
+		timeString = Localize( "#STATS_TIME_STRING_M_PIECHART", 0, Localize( pieChartHeader ), pieChartPercent )
 	}
 
 	return timeString

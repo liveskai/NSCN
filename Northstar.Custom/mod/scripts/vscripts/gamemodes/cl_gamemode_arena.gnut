@@ -27,6 +27,8 @@ void function ServerCallback_CreateMoneyParticles( int playerHandle, int amount 
 {
 	// largely taken from cl_gamemode_fd
 	entity player = GetEntityFromEncodedEHandle( playerHandle )
+	if ( !IsValid( player ) )
+		return
 
 	vector randDir2D = < RandomFloatRange( -1, 1 ), 1, 0 >
 	randDir2D = Normalize( randDir2D )

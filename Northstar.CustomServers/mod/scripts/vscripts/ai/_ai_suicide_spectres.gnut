@@ -189,6 +189,7 @@ void function SpectreWaitToExplode( entity spectre )
 {
 	Assert( spectre.IsNPC() )
 	spectre.EndSignal( "OnDeath" )
+	spectre.EndSignal( "OnDestroy" )
 
 	waitthread SuicideSpectre_WaittillNearEnemyOrExploding( spectre )
 
@@ -218,11 +219,9 @@ void function SpectreWaitToExplode( entity spectre )
 
 	vector force = GetDeathForce()
 
-	Assert( !attacker.IsProjectile(), "Suicide Spectre attacker was a projectile! Type: " + attacker.ProjectileGetWeaponClassName() )
-
 	// JFS: sometimes the attacker is a projectile, which can cause a script error.
 	// The real solution is to figure out which weapon is passing in the projectile as the attacker and correct that.
-	if ( attacker.IsProjectile() )
+	if ( IsValid( attacker ) && attacker.IsProjectile() )
 	{
 		attacker = spectre
 	}
@@ -253,6 +252,7 @@ float function GetSpectreExplosionTime( entity spectre )
 void function SuicideSpectre_WaittillNearEnemyOrExploding( entity spectre )
 {
 	spectre.EndSignal( "OnDeath" )
+	spectre.EndSignal( "OnDestroy" )
 	spectre.EndSignal( "SuicideSpectreExploding" )
 	spectre.EndSignal( "SuicideSpectreForceExplode" )
 
@@ -380,6 +380,8 @@ entity function SuicideSpectre_NearEnemy( entity spectre )
 
 void function SpectreOverloads( entity spectre )
 {
+	spectre.EndSignal( "OnDeath" )
+	spectre.EndSignal( "OnDestroy" )
 	spectre.EndSignal( "SuicideSpectreExploding" )
 	file.nextOverloadTime = Time() + 0.05
 
@@ -536,7 +538,7 @@ void function SpectreSuicideOnDamaged( entity spectre, var damageInfo )
 	int damageSourceId 			= DamageInfo_GetDamageSourceIdentifier( damageInfo )
 
 	// Calculate build time credit
-	if ( attacker.IsPlayer() )
+	if ( IsValid( attacker ) && attacker.IsPlayer() )
 	{
 		if ( GameModeRulesShouldGiveTimerCredit( attacker, spectre, damageInfo ) && !TitanDamageRewardsTitanCoreTime() )
 		{

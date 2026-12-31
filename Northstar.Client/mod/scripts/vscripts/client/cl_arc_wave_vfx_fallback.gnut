@@ -1,0 +1,218 @@
+global function ClArcWaveVfxFallback_Init
+
+const asset ARCWAVE_FALLBACK_FX = $"P_arcwave_exp"
+const asset ARCWAVE_FALLBACK_FX_CHARGED = $"P_arcwave_exp_charged"
+// Server scripts run at 10 Hz (script_server_fps) at every tick rate, and the wave moves one step each time
+const float ARCWAVE_FALLBACK_STEP_INTERVAL = 0.1
+// Time the server effect needs on top of ping: waiting for the next command, the next server tick
+// and client interpolation, each up to 50 ms at 20 Hz, plus some jitter.
+const float ARCWAVE_FALLBACK_GRACE_BASE = 0.20
+const float ARCWAVE_FALLBACK_GRACE_MAX = 0.60
+const float ARCWAVE_SERVER_EARLY_MARGIN = 0.30
+
+struct
+{
+	bool monitorRunning = false
+} file
+
+void function ClArcWaveVfxFallback_Init()
+{
+	PrecacheParticleSystem( ARCWAVE_FALLBACK_FX )
+	PrecacheParticleSystem( ARCWAVE_FALLBACK_FX_CHARGED )
+	RegisterSignal( "ClArcWaveVfxFallback_Stop" )
+	AddCallback_OnClientScriptInit( ClArcWaveVfxFallback_OnClientScriptInit )
+}
+
+void function ClArcWaveVfxFallback_OnClientScriptInit( entity player )
+{
+	if ( IsLobby() )
+		return
+
+	if ( !file.monitorRunning )
+		thread ClArcWaveVfxFallback_MonitorThread()
+}
+
+void function ClArcWaveVfxFallback_MonitorThread()
+{
+	file.monitorRunning = true
+	OnThreadEnd(
+		function() : ()
+		{
+			file.monitorRunning = false
+		}
+	)
+
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.EndSignal( "ClArcWaveVfxFallback_Stop" )
+
+	entity lastWeapon = null
+	int lastClipCount = -1
+	float lastTriggerTime = -10.0
+
+	while ( !IsLobby() )
+	{
+		WaitFrame()
+
+		if ( !NSVfxIsArcWaveFallbackEnabled() )
+		{
+			lastWeapon = null
+			lastClipCount = -1
+			continue
+		}
+
+		entity player = GetLocalClientPlayer()
+		if ( !IsValid( player ) || !IsAlive( player ) || !player.IsTitan() || IsWatchingKillReplay() || player != GetLocalViewPlayer() )
+		{
+			lastWeapon = null
+			lastClipCount = -1
+			continue
+		}
+
+		entity offhand = player.GetOffhandWeapon( OFFHAND_ORDNANCE )
+		if ( !IsValid( offhand ) || offhand.GetWeaponClassName() != "mp_titanweapon_arc_wave" )
+		{
+			lastWeapon = null
+			lastClipCount = -1
+			continue
+		}
+
+		int clip = offhand.GetWeaponPrimaryClipCount()
+		if ( offhand != lastWeapon )
+		{
+			lastWeapon = offhand
+			lastClipCount = clip
+			continue
+		}
+
+		if ( clip < lastClipCount )
+		{
+			int ammoPerShot = offhand.GetWeaponSettingInt( eWeaponVar.ammo_per_shot )
+			int minDrop = ammoPerShot > 1 ? ( ammoPerShot / 2 ) : 1
+			float now = Time()
+
+			if ( ( lastClipCount - clip ) >= minDrop && ( now - lastTriggerTime ) >= 0.25 && !player.ContextAction_IsActive() )
+			{
+				lastTriggerTime = now
+
+				bool isCharged = offhand.HasMod( "super_charged" )
+				string keyPrefix = isCharged ? "charge_" : ""
+
+				int maxCount = 15
+				var rawMaxCount = offhand.GetWeaponInfoFileKeyField( keyPrefix + "wave_max_count" )
+				if ( rawMaxCount == null )
+					rawMaxCount = offhand.GetWeaponInfoFileKeyField( "wave_max_count" )
+				if ( rawMaxCount != null )
+					maxCount = expect int( rawMaxCount )
+				if ( maxCount < 1 )
+					maxCount = 15
+				else if ( maxCount > 32 )
+					maxCount = 32
+
+				float step = 112.0
+				var rawStep = offhand.GetWeaponInfoFileKeyField( keyPrefix + "wave_step_dist" )
+				if ( rawStep == null )
+					rawStep = offhand.GetWeaponInfoFileKeyField( "wave_step_dist" )
+				if ( rawStep != null )
+					step = expect float( rawStep )
+				if ( step <= 1.0 )
+					step = 112.0
+
+				asset fxAsset = isCharged ? ARCWAVE_FALLBACK_FX_CHARGED : ARCWAVE_FALLBACK_FX
+				int fxId = GetParticleSystemIndex( fxAsset )
+				if ( fxId >= 0 )
+				{
+					vector startPos = player.EyePosition()
+					vector aimDir = player.GetViewVector()
+					thread ClArcWaveVfxFallback_RunWave( player, startPos, aimDir, maxCount, step, fxId )
+				}
+			}
+		}
+
+		lastClipCount = clip
+	}
+}
+
+void function ClArcWaveVfxFallback_RunWave( entity player, vector pos, vector dir, int maxCount, float step, int fxId )
+{
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.EndSignal( "ClArcWaveVfxFallback_Stop" )
+
+	vector flatDir = <dir.x, dir.y, 0.0>
+	if ( LengthSqr( flatDir ) < 0.0001 )
+		return
+
+	flatDir = Normalize( flatDir )
+	vector angles = VectorToAngles( flatDir )
+
+	// The first segment is drawn at once: the server creates it while running our own command, and such
+	// effects are not sent back to the shooter. The others only fill in effects that are overdue.
+	float grace = min( ARCWAVE_FALLBACK_GRACE_BASE + MyPing() / 1000.0, ARCWAVE_FALLBACK_GRACE_MAX )
+
+	vector lastDownPos = pos
+	bool firstTrace = true
+
+	// Same path as WeaponAttackWave on the server
+	for ( int i = 0; i < maxCount; i++ )
+	{
+		if ( i > 0 )
+			wait ARCWAVE_FALLBACK_STEP_INTERVAL + ( i == 1 ? grace : 0.0 )
+
+		if ( !NSVfxIsArcWaveFallbackEnabled() || IsLobby() || IsWatchingKillReplay() || !IsValid( player ) )
+			return
+
+		vector newPos = pos + flatDir * step
+		vector traceStart = pos
+		vector traceEndUnder = newPos
+
+		if ( !firstTrace )
+		{
+			traceStart = lastDownPos + <0.0, 0.0, 80.0>
+			traceEndUnder = <newPos.x, newPos.y, traceStart.z - 40.0>
+		}
+		vector traceEndOver = <newPos.x, newPos.y, traceStart.z + step * 0.57735056839>
+		firstTrace = false
+
+		// Shields hold the wave in place until they are gone
+		if ( VortexBulletHitCheck( player, traceStart, traceEndOver ) )
+			continue
+
+		TraceResults pathTrace = ClArcWaveVfxFallback_Trace( player, traceStart, traceEndUnder )
+		if ( pathTrace.fraction < 1.0 )
+		{
+			pathTrace = ClArcWaveVfxFallback_Trace( player, traceStart, traceEndOver )
+			if ( pathTrace.fraction < 1.0 )
+			{
+				if ( IsValid( pathTrace.hitEnt ) && pathTrace.hitEnt.IsWorld() )
+					return
+
+				// Blocked by an entity such as an A-Wall
+				continue
+			}
+		}
+
+		TraceResults downTrace = ClArcWaveVfxFallback_Trace( player, pathTrace.endPos, pathTrace.endPos + <0.0, 0.0, -1000.0> )
+		if ( downTrace.fraction == 1.0 )
+			return
+
+		// A server with faster scripts gets further ahead of us with every step
+		float window = grace + ARCWAVE_SERVER_EARLY_MARGIN + i * ARCWAVE_FALLBACK_STEP_INTERVAL
+		if ( !NSVfxClaimArcWaveSegment( downTrace.endPos, angles.y, step * 0.5, window ) )
+			StartParticleEffectInWorld( fxId, downTrace.endPos, angles )
+
+		lastDownPos = downTrace.endPos
+		pos = pathTrace.endPos
+	}
+}
+
+// Like WeaponAttackWave_TraceIgnoreActors on the server
+TraceResults function ClArcWaveVfxFallback_Trace( entity player, vector start, vector end )
+{
+	array ignore = [ player ]
+	TraceResults trace = TraceLine( start, end, ignore, TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_BLOCK_WEAPONS )
+	for ( int i = 0; i < 8 && trace.fraction < 1.0 && IsValid( trace.hitEnt ) && ( trace.hitEnt.IsPlayer() || trace.hitEnt.IsNPC() ); i++ )
+	{
+		ignore.append( trace.hitEnt )
+		trace = TraceLine( start, end, ignore, TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_BLOCK_WEAPONS )
+	}
+	return trace
+}

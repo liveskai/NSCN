@@ -346,7 +346,6 @@ void function OnDropshipDamaged( entity dropship, var damageInfo )
 
 	// store the damage so all hits can be tallied
 	entity inflictor = DamageInfo_GetInflictor( damageInfo )
-	Assert( IsValid( inflictor ) )//Done so we can still get the error in dev
 	if ( !IsValid( inflictor ) ) //JFS Defensive fix
 		return
 

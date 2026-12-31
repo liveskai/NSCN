@@ -80,9 +80,11 @@ function AdjustDamageForRodeoPlayers( entity player, var damageInfo, entity atta
 		return
 
 	local playerParent = titanSoulRodeoed.GetTitan()
+	if ( !IsValid( playerParent ) )
+		return
 
 	// dont let npcs hurt rodeo player
-	if ( attacker.IsNPC() && attacker != playerParent && DamageInfo_GetDamageSourceIdentifier( damageInfo ) != eDamageSourceId.mp_titanability_smoke )
+	if ( IsValid( attacker ) && attacker.IsNPC() && attacker != playerParent && DamageInfo_GetDamageSourceIdentifier( damageInfo ) != eDamageSourceId.mp_titanability_smoke )
 	{
 		DamageInfo_SetDamage( damageInfo, 0 )
 		return

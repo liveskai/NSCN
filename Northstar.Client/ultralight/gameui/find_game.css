@@ -1,0 +1,133 @@
+/* Find Game. 1rem = 10px at 900 px of height, so the page scales with the game's resolution.
+   Looks follow the original menus: the blurred lobby shows through, dark see-through bands, grey frames with a cut corner,
+   yellow for what is selected, white corner for what is locked. */
+*{box-sizing:border-box;margin:0;padding:0}
+html{font-size:min(calc(100vh / 90),calc(100vw / 140))}
+html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+body{font-family:"Source Han Sans CJK SC","NSCN Sans",sans-serif;font-size:1.8rem;line-height:1.35;color:#e8e6e1;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+button:focus{outline:none}
+.off{display:none}
+#app{position:absolute;left:0;top:0;right:0;bottom:0}
+#app.off{display:none}
+#page{position:absolute;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column}
+.pic{overflow:hidden}
+.pic img{position:absolute;display:block}
+.pic svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#8d887f}
+.pic .abbr{position:absolute;left:0;top:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;text-align:center;font-weight:700;color:#dedad2;overflow:hidden}
+
+header{position:relative;flex:none;height:14rem;padding:5.4rem 8.9rem 0;display:flex;align-items:flex-start}
+header:after{content:"";position:absolute;left:0;right:0;top:10.7rem;height:1px;background:linear-gradient(to right,rgba(235,230,215,.55),rgba(235,230,215,.3) 60%,rgba(235,230,215,0))}
+h1{flex:none;max-width:46rem;overflow:hidden;text-overflow:ellipsis;font-size:4.1rem;line-height:5.2rem;font-weight:400;margin-right:3.2rem;white-space:nowrap;color:#fff}
+nav{display:flex;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;margin-right:2rem}
+nav::-webkit-scrollbar{height:0}
+nav button{position:relative;flex:none;height:5.3rem;padding:.6rem 1.4rem 0;font-size:2.2rem;color:#b9b4aa;white-space:nowrap}
+nav button.on{color:#fff}
+nav button.on:after{content:"";position:absolute;left:1.4rem;right:1.4rem;bottom:-.1rem;height:.3rem;background:#fff}
+#searching{flex:none;padding-top:1.2rem;color:#b9b4aa;font-size:1.8rem;white-space:nowrap}
+
+#hero{position:relative;flex:1;min-height:0;overflow:hidden;background:rgba(14,11,8,.5);display:flex}
+/* art of the shown mode; the last two layers stay so they can cross-fade */
+#art{position:absolute;right:0;top:50%;width:104rem;height:max(58.5rem,100%);transform:translateY(-50%);overflow:hidden;-webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.25) 28%,rgba(0,0,0,.9) 62%,rgba(0,0,0,.9) 100%)}
+#art .pic{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;transition:opacity .3s linear}
+#art .pic.on{opacity:1}
+main{position:relative;width:92rem;padding:0 0 0 8.9rem;display:flex;flex-direction:column;justify-content:center;text-shadow:0 .1rem .4rem rgba(0,0,0,.6)}
+h2{font-size:7rem;line-height:1.2;font-weight:700;color:#ffc600;text-shadow:0 .2rem .8rem rgba(0,0,0,.7)}
+h2.long{font-size:5rem}
+.facts{display:flex;flex-wrap:wrap;font-size:2rem;color:#ffd9a0;margin:.4rem 0 .8rem}
+.facts span{margin-right:2.8rem}
+.facts em{font-style:normal;opacity:.8;margin-right:.8rem}
+#tip .facts{font-size:1.7rem;margin:.2rem 0 .6rem}
+#tip .facts span{margin-right:2rem}
+/* the modes inside the group card, as the original's icons */
+#members{display:none;position:absolute;left:8.9rem;bottom:1.4rem;max-width:calc(100% - 17.8rem);overflow-x:auto;overflow-y:hidden;padding-bottom:.4rem}
+.group #members{display:flex}
+.group main{padding-bottom:11rem}
+#members button{position:relative;flex:none;width:7.6rem;height:7.6rem;margin-right:.9rem;background:rgba(0,0,0,.4);overflow:hidden}
+#members .pic{position:absolute;left:1rem;top:1rem;width:5.6rem;height:5.6rem;opacity:.35}
+#members .pic.fallback{opacity:.65}
+#members .pic .abbr{font-size:1.5rem;line-height:1.15;padding:.2rem;letter-spacing:.04em}
+#members .on .pic,#members .on .pic.fallback{opacity:1}
+#members .on .pic .abbr{color:#ffc600}
+#members .kept .pic{opacity:.6}
+#members .locked .pic.fallback{opacity:.4}
+#members .locked .pic .abbr{color:#99948b}
+#members button:hover{background:rgba(207,202,192,.25)}
+#members button:hover .pic,#members button:hover .pic.fallback{opacity:1}
+#members .tri{position:absolute;right:0;bottom:0;width:2.6rem;height:2.6rem;color:rgba(207,202,192,.28)}
+#members .tick,#members .key{display:none;position:absolute;right:.2rem;bottom:.2rem;width:1.15rem;height:1.15rem;color:#17130d}
+#members .on .tri{color:#ffc600}
+#members .kept .tri{color:#8f7a35}
+#members .locked .tri{color:#fff}
+#members .on .tick,#members .kept .tick,#members .locked .key{display:block}
+#tip{position:absolute;bottom:10.6rem;width:52rem;max-height:24rem;overflow:hidden;padding:1.5rem 2rem 1.7rem;background:rgba(12,10,8,.95);border:.2rem solid #cfcac0;pointer-events:none}
+#tip.off{display:none}
+#tip b{display:block;font-size:2.6rem;line-height:1.3;color:#ffc600}
+#tip p{font-size:1.8rem;line-height:1.5;color:#dedad2}
+#desc{max-width:72rem;max-height:10.2rem;overflow:hidden;color:#dedad2;font-size:2rem;line-height:1.55}
+#variants{display:flex;margin-top:1.4rem;text-shadow:none}
+#variants button{height:4.4rem;padding:0 1.8rem;margin-right:.6rem;border:.2rem solid rgba(207,202,192,.35);background:rgba(0,0,0,.4);color:#c9c4ba}
+#variants button.on{border-color:#cfcac0;color:#ffc600}
+#variants button.locked{opacity:.5;color:#99948b}
+#lock{color:#fff}
+
+/* the lighter line the original draws between its two bands */
+#band{flex:none;border-top:.8rem solid rgba(190,165,130,.42);background:rgba(8,6,4,.62);padding:2.6rem 0 1.4rem}
+#cards{display:flex;height:18.4rem;padding:0 8.9rem 1rem;overflow-x:auto;overflow-y:hidden}
+#cards::-webkit-scrollbar,#chips::-webkit-scrollbar,#members::-webkit-scrollbar{height:.4rem}
+#cards::-webkit-scrollbar-thumb,#chips::-webkit-scrollbar-thumb,#members::-webkit-scrollbar-thumb{background:rgba(207,202,192,.45)}
+#cards::-webkit-scrollbar-track,#chips::-webkit-scrollbar-track,#members::-webkit-scrollbar-track{background:rgba(0,0,0,.3)}
+.card{position:relative;flex:none;width:20rem;height:17rem;margin-right:1.2rem;overflow:hidden;background:rgba(40,35,30,.5)}
+.card.wide{width:41.2rem}
+.card.wide .txt b{font-size:4.4rem;line-height:1.2}
+.card.wide .txt i{font-size:1.8rem}
+.card .pic{position:absolute;left:0;top:0;width:100%;height:100%;opacity:.5}
+.card .pic .abbr{font-size:4.6rem;letter-spacing:.08em;color:rgba(232,230,225,.12);padding:0 1rem}
+.card .shade{position:absolute;left:0;top:0;width:100%;height:100%;background:linear-gradient(to bottom,rgba(0,0,0,0) 25%,rgba(0,0,0,.6) 100%)}
+.card.on .pic,.card.look .pic{opacity:1}
+.card .frame{display:none;position:absolute;left:0;top:0;width:100%;height:100%;border:.4rem solid #cfcac0}
+.card.look .frame{display:block}
+.card .tag{position:absolute;left:1rem;top:.7rem;max-width:15rem;overflow:hidden;color:#ffc600;font-size:1.6rem;font-weight:700;white-space:nowrap;text-shadow:0 0 .4rem #000,0 0 .4rem #000}
+/* corner: grey = not picked, yellow with a tick = picked, white with a lock = locked */
+.card .mark{position:absolute;right:0;bottom:0;width:4.4rem;height:4.4rem}
+.card .mark svg{position:absolute;display:block}
+.card .mark .tri{left:0;top:0;width:100%;height:100%;color:rgba(207,202,192,.28)}
+.card .mark .tick,.card .mark .key{right:.4rem;bottom:.4rem;width:1.9rem;height:1.9rem;color:#17130d;display:none}
+.card.look .mark .tri{color:#8f8a81}
+.card.on .mark .tri{color:#ffc600}
+.card.kept .mark .tri{color:#8f7a35}
+.card.on .mark .tick,.card.kept .mark .tick{display:block}
+.card.locked .mark .tri{color:#fff}
+.card.locked .mark .key{display:block}
+.card .txt{position:absolute;left:1rem;right:1rem;top:50%;transform:translateY(-50%);text-align:center;text-shadow:0 .1rem .5rem #000,0 0 .3rem rgba(0,0,0,.8)}
+.card .txt b{display:block;font-size:2.4rem;line-height:1.25;max-height:6rem;overflow:hidden;color:#d3cec5}
+.card .txt i{display:block;font-style:normal;font-size:1.6rem;color:#d3cec5;white-space:nowrap;overflow:hidden}
+.card.on .txt b{color:#ffc600}
+.card.locked .pic{opacity:.18}
+.card.locked .txt b,.card.locked .txt i{color:#99948b}
+
+footer{flex:none;height:12rem;padding:0 8.9rem;display:flex;align-items:center;background:rgba(14,11,8,.22)}
+footer .plain{flex:none;height:4.6rem;margin-right:2.4rem;font-size:2rem;white-space:nowrap;color:#dedad2}
+#queueTitle{flex:none;font-weight:400;font-size:1.9rem;white-space:nowrap;margin:0 1.6rem 0 1rem;color:#b9b4aa}
+#chips{flex:1 1 28rem;min-width:0;display:flex;align-items:center;overflow-x:auto;overflow-y:hidden;padding:.6rem 0;margin-right:2.4rem;color:#b9b4aa}
+#chips button{flex:none;height:4rem;padding:0 1.3rem;margin-right:.6rem;background:rgba(0,0,0,.38);color:#e8e6e1;font-size:1.7rem;display:flex;align-items:center;white-space:nowrap}
+#chips svg{width:1.1rem;height:1.1rem;margin-left:1rem;color:#99948b}
+#go{position:relative;flex:0 1 38rem;min-width:26rem;height:8.4rem;padding:0 4.4rem 0 2.2rem;background:rgba(0,0,0,.5);border:.4rem solid #cfcac0;overflow:hidden}
+#go b{display:block;min-width:0;font-size:3rem;line-height:1.25;color:#ffc600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#go i{display:block;min-width:0;font-style:normal;font-size:1.7rem;color:#c9c4ba;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#go .tri{position:absolute;right:-1px;bottom:-1px;width:3.4rem;height:3.4rem;color:#cfcac0}
+#go.none{border-color:rgba(207,202,192,.35)}
+#go.none b{color:#99948b}
+#go.none .tri{color:rgba(207,202,192,.35)}
+#hints{flex:none;height:3.4rem;line-height:3.4rem;padding:0 8.9rem;background:rgba(14,11,8,.22);color:#b9b4aa;font-size:1.5rem;white-space:nowrap}
+#hints span{margin-right:2.6rem}
+#hints b{color:#fff;margin-right:.6rem}
+nav button:hover,footer .plain:hover,#chips button:hover,#variants button:hover{color:#fff}
+#chips button:hover,#variants button:hover{background:rgba(207,202,192,.25)}
+#go:hover{background:#ffc600;border-color:#ffc600}
+#go:hover b,#go:hover i,#go:hover .tri{color:#17130d}
+#go.none:hover{background:rgba(0,0,0,.5);border-color:rgba(207,202,192,.35)}
+#go.none:hover b,#go.none:hover i{color:#99948b}
+#go.none:hover .tri{color:rgba(207,202,192,.35)}
+.pad .nav{outline:.3rem solid #fff;outline-offset:.2rem}
+.pad .card.nav{outline:none}

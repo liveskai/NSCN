@@ -202,14 +202,25 @@ float function PureModulo( int a, int b )
 	return b * ( ( float( a ) / b ) - floor( float( a ) / b ) )
 }
 
+string function GetSafeEnumValueText( ConVarData c )
+{
+	int enumVal = GetConVarInt( c.conVar )
+	if ( enumVal >= 0 && enumVal < c.values.len() )
+		return c.values[ enumVal ]
+	return GetConVarString( c.conVar )
+}
+
 void function ResetConVar( var button )
 {
-	ConVarData conVar = file.filteredList[ int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) + file.scrollOffset ]
+	int idx = int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) + file.scrollOffset
+	if ( idx < 0 || idx >= file.filteredList.len() )
+		return
+	ConVarData conVar = file.filteredList[ idx ]
 
 	if ( conVar.isCategoryName )
 		ShowAreYouSureDialog( "#ARE_YOU_SURE", ResetAllConVarsForModEventHandler( conVar.catName ), "#WILL_RESET_ALL_SETTINGS"  )
 	else
-		ShowAreYouSureDialog( "#ARE_YOU_SURE", ResetConVarEventHandler( int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) + file.scrollOffset ), Localize( "#WILL_RESET_SETTING", Localize( conVar.displayName ) ) )
+		ShowAreYouSureDialog( "#ARE_YOU_SURE", ResetConVarEventHandler( idx ), Localize( "#WILL_RESET_SETTING", Localize( conVar.displayName ) ) )
 }
 
 void function ShowAreYouSureDialog( string header, void functionref() func, string details )
@@ -244,7 +255,7 @@ void functionref() function ResetAllConVarsForModEventHandler( string catName )
 
 			if ( min( BUTTONS_PER_PAGE - 1, max( 0, index - file.scrollOffset ) ) == index - file.scrollOffset )
 			{
-				Hud_SetText( Hud_GetChild( file.modPanels[ index - file.scrollOffset ], "TextEntrySetting" ), c.isEnumSetting ? c.values[ GetConVarInt( c.conVar ) ] : GetConVarString( c.conVar ) )
+				Hud_SetText( Hud_GetChild( file.modPanels[ index - file.scrollOffset ], "TextEntrySetting" ), c.isEnumSetting ? GetSafeEnumValueText( c ) : GetConVarString( c.conVar ) )
 				if( c.sliderEnabled )
 					MS_Slider_SetValue( file.sliders[ index - file.scrollOffset ], GetConVarFloat( c.conVar ) )
 			}
@@ -256,11 +267,13 @@ void functionref() function ResetConVarEventHandler( int modIndex )
 {
 	return void function() : ( modIndex )
 	{
+		if ( modIndex < 0 || modIndex >= file.filteredList.len() )
+			return
 		ConVarData c = file.filteredList[ modIndex ]
 		SetConVarToDefault( c.conVar )
 		if ( min( BUTTONS_PER_PAGE - 1, max( 0, modIndex - file.scrollOffset ) ) == modIndex - file.scrollOffset )
 		{
-			Hud_SetText( Hud_GetChild( file.modPanels[ modIndex - file.scrollOffset ], "TextEntrySetting" ), c.isEnumSetting ? c.values[ GetConVarInt( c.conVar ) ] : GetConVarString( c.conVar ) )
+			Hud_SetText( Hud_GetChild( file.modPanels[ modIndex - file.scrollOffset ], "TextEntrySetting" ), c.isEnumSetting ? GetSafeEnumValueText( c ) : GetConVarString( c.conVar ) )
 			if( c.sliderEnabled )
 				MS_Slider_SetValue( file.sliders[ modIndex - file.scrollOffset ], GetConVarFloat( c.conVar ) )
 		}
@@ -286,7 +299,7 @@ void function FlushMouseDeltaBuffer()
 
 void function SliderBarUpdate()
 {
-	if ( file.filteredList.len() <= 15 )
+	if ( file.filteredList.len() <= BUTTONS_PER_PAGE )
 	{
 		FlushMouseDeltaBuffer()
 		return
@@ -302,8 +315,11 @@ void function SliderBarUpdate()
 	float maxHeight = 615.0  * ( GetScreenSize()[1] / 1080.0 )
 	float maxYPos = minYPos - ( maxHeight - Hud_GetHeight( sliderPanel ) )
 	float useableSpace = ( maxHeight - Hud_GetHeight( sliderPanel ) )
-
-	float jump = minYPos - ( useableSpace / ( float( file.filteredList.len() ) ) )
+	if ( useableSpace <= 0.0 )
+	{
+		FlushMouseDeltaBuffer()
+		return
+	}
 
 	int pos = expect int( expect array( Hud_GetPos( sliderButton ) )[1] )
 	float newPos = float( pos - mouseDeltaBuffer.deltaY )
@@ -331,7 +347,7 @@ void function UpdateListSliderHeight()
 	float maxHeight = 615.0 * ( GetScreenSize()[1] / 1080.0 ) // why the hardcoded 320/80???
 	float minHeight = 80.0 * ( GetScreenSize()[1] / 1080.0 )
 
-	float height = maxHeight * ( float( BUTTONS_PER_PAGE ) / mods )
+	float height = mods > 0.0 ? ( maxHeight * ( float( BUTTONS_PER_PAGE ) / mods ) ) : maxHeight
 
 	if ( height > maxHeight ) height = maxHeight
 	if ( height < minHeight ) height = minHeight
@@ -384,7 +400,7 @@ void function UpdateList()
 				{
 					lastModNameInFilter = c.modName
 					array<ConVarData> modVars = GetAllVarsInMod( list, c.modName )
-					if ( filteredList.len() <= 0 && modVars[0].spaceType == eEmptySpaceType.None )
+					if ( filteredList.len() <= 0 && modVars.len() > 0 && modVars[0].spaceType == eEmptySpaceType.None )
 						filteredList.extend( modVars.slice( 1, modVars.len() ) )
 					else filteredList.extend( modVars )
 
@@ -395,7 +411,7 @@ void function UpdateList()
 					if ( lastModNameInFilter != c.modName )
 					{
 						array<ConVarData> modVars = GetModConVarDatas( list, curModTitleIndex )
-						if ( filteredList.len() <= 0 && modVars[0].spaceType == eEmptySpaceType.None )
+						if ( filteredList.len() <= 0 && modVars.len() > 0 && modVars[0].spaceType == eEmptySpaceType.None )
 							filteredList.extend( modVars.slice( 1, modVars.len() ) )
 						else filteredList.extend( modVars )
 
@@ -410,7 +426,7 @@ void function UpdateList()
 					if ( lastModNameInFilter != c.modName )
 					{
 						array<ConVarData> modVars = GetModConVarDatas( list, curModTitleIndex )
-						if ( filteredList.len() <= 0 && modVars[0].spaceType == eEmptySpaceType.None )
+						if ( filteredList.len() <= 0 && modVars.len() > 0 && modVars[0].spaceType == eEmptySpaceType.None )
 							filteredList.extend( modVars.slice( 1, modVars.len() ) )
 						else filteredList.extend( modVars )
 
@@ -433,7 +449,7 @@ void function UpdateList()
 
 	file.filteredList = filteredList
 
-	int j = int( min( file.filteredList.len() + file.scrollOffset, BUTTONS_PER_PAGE ) )
+	int j = minint( maxint( 0, file.filteredList.len() - file.scrollOffset ), BUTTONS_PER_PAGE )
 
 	for ( int i = 0; i < BUTTONS_PER_PAGE; i++ )
 	{
@@ -463,14 +479,24 @@ void function UpdateList()
 
 array<ConVarData> function GetModConVarDatas( array<ConVarData> arr, int index )
 {
-	if ( index <= 1 )
-		return [ arr[ index - 1 ], arr[ index ], arr[ index + 1 ] ]
-	return [ arr[ index - 2 ], arr[ index - 1 ], arr[ index ], arr[ index + 1 ] ]
+	array<ConVarData> result = []
+	if ( index < 0 || index >= arr.len() )
+		return result
+	if ( index >= 2 )
+		result.append( arr[ index - 2 ] )
+	if ( index >= 1 )
+		result.append( arr[ index - 1 ] )
+	result.append( arr[ index ] )
+	if ( index + 1 < arr.len() )
+		result.append( arr[ index + 1 ] )
+	return result
 }
 
 array<ConVarData> function GetCatConVarDatas( int index )
 {
-	if ( file.conVarList[ index - 1 ].spaceType != eEmptySpaceType.None )
+	if ( index < 0 || index >= file.conVarList.len() )
+		return []
+	if ( index == 0 || file.conVarList[ index - 1 ].spaceType != eEmptySpaceType.None )
 		return [ file.conVarList[ index ] ]
 	return [ file.conVarList[ index - 1 ], file.conVarList[ index ] ]
 }
@@ -505,10 +531,13 @@ array<ConVarData> function GetAllVarsInMod( array<ConVarData> arr, string modNam
 
 void function SetModMenuNameText( var button )
 {
-	int index = int ( Hud_GetScriptID( button ) ) + file.scrollOffset
-	ConVarData conVar = file.filteredList[ int ( Hud_GetScriptID( button ) ) + file.scrollOffset ]
+	int scriptId = int ( Hud_GetScriptID( button ) )
+	int index = scriptId + file.scrollOffset
+	if ( index < 0 || index >= file.filteredList.len() || scriptId < 0 || scriptId >= file.modPanels.len() )
+		return
+	ConVarData conVar = file.filteredList[ index ]
 
-	var panel = file.modPanels[ int ( Hud_GetScriptID( button ) ) ]
+	var panel = file.modPanels[ scriptId ]
 
 	var label = Hud_GetChild( panel, "BtnMod" )
 	var textField = Hud_GetChild( panel, "TextEntrySetting" )
@@ -612,7 +641,7 @@ void function SetModMenuNameText( var button )
 		Hud_SetText( label, conVar.displayName )
 		if (conVar.type == "float")
 			Hud_SetText( textField, string( GetConVarFloat(conVar.conVar) ) )
-		else Hud_SetText( textField, conVar.isEnumSetting ? conVar.values[ GetConVarInt( conVar.conVar ) ] : GetConVarString( conVar.conVar ) )
+		else Hud_SetText( textField, conVar.isEnumSetting ? GetSafeEnumValueText( conVar ) : GetConVarString( conVar.conVar ) )
 		Hud_SetPos( label, int(scaleX * 25), 0 )
 		Hud_SetText( resetButton, "" )
 		if (conVar.sliderEnabled)
@@ -620,7 +649,7 @@ void function SetModMenuNameText( var button )
 		else Hud_SetSize( label, int(scaleX * (375 + 405)), int(scaleY * 40) )
 		if ( conVar.type == "float" )
 			Hud_SetText( textField, string( GetConVarFloat( conVar.conVar ) ) )
-		else Hud_SetText( textField, conVar.isEnumSetting ? conVar.values[ GetConVarInt( conVar.conVar ) ] : GetConVarString( conVar.conVar ) )
+		else Hud_SetText( textField, conVar.isEnumSetting ? GetSafeEnumValueText( conVar ) : GetConVarString( conVar.conVar ) )
 		Hud_SetPos( label, int( scaleX * 25 ), 0 )
 		Hud_SetText( resetButton, "" )
 		Hud_SetSize( resetButton, int( scaleX * 90 ), int( scaleY * 40 ) )
@@ -637,7 +666,10 @@ void function SetModMenuNameText( var button )
 void function CustomButtonPressed( var button )
 {
 	var panel = Hud_GetParent( button )
-	ConVarData c = file.filteredList[ int( Hud_GetScriptID( panel ) ) + file.scrollOffset ]
+	int idx = int( Hud_GetScriptID( panel ) ) + file.scrollOffset
+	if ( idx < 0 || idx >= file.filteredList.len() )
+		return
+	ConVarData c = file.filteredList[ idx ]
 	c.onPress()
 }
 
@@ -675,7 +707,9 @@ void function UpdateListSliderPosition()
 	float minYPos = -40.0 * ( GetScreenSize()[1] / 1080.0 )
 	float useableSpace = ( 615.0 * ( GetScreenSize()[1] / 1080.0 ) - Hud_GetHeight( sliderPanel ) )
 
-	float jump = minYPos - ( useableSpace / ( mods - float( BUTTONS_PER_PAGE ) ) * file.scrollOffset )
+	float jump = minYPos
+	if ( mods > float( BUTTONS_PER_PAGE ) && useableSpace > 0.0 )
+		jump = minYPos - ( useableSpace / ( mods - float( BUTTONS_PER_PAGE ) ) * file.scrollOffset )
 
 
 	if ( jump > minYPos ) jump = minYPos
@@ -904,14 +938,17 @@ void function OnSliderChange( var button )
 	if ( file.updatingList )
 		return
 	var panel = Hud_GetParent( button )
-	ConVarData c = file.filteredList[ int( Hud_GetScriptID( panel ) ) + file.scrollOffset ]
+	int idx = int( Hud_GetScriptID( panel ) ) + file.scrollOffset
+	if ( idx < 0 || idx >= file.filteredList.len() )
+		return
+	ConVarData c = file.filteredList[ idx ]
 	var textPanel = Hud_GetChild( panel, "TextEntrySetting" )
 
 	if ( c.isEnumSetting )
 	{
 		int val = int( RoundToNearestInt( Hud_SliderControl_GetCurrentValue( button ) ) )
 		SetConVarInt( c.conVar, val )
-		Hud_SetText( textPanel, ( c.values[ GetConVarInt( c.conVar ) ] ) )
+		Hud_SetText( textPanel, GetSafeEnumValueText( c ) )
 		MS_Slider_SetValue( file.sliders[ int( Hud_GetScriptID( Hud_GetParent( textPanel ) ) ) ], float( val ) )
 
 		return
@@ -930,7 +967,10 @@ void function OnSliderChange( var button )
 
 void function SendTextPanelChanges( var textPanel )
 {
-	ConVarData c = file.filteredList[ int( Hud_GetScriptID( Hud_GetParent( textPanel ) ) ) + file.scrollOffset ]
+	int idx = int( Hud_GetScriptID( Hud_GetParent( textPanel ) ) ) + file.scrollOffset
+	if ( idx < 0 || idx >= file.filteredList.len() )
+		return
+	ConVarData c = file.filteredList[ idx ]
 	if ( c.conVar == "" ) return
 	// enums don't need to do this
 	if ( !c.isEnumSetting )
@@ -1027,7 +1067,7 @@ void function SendTextPanelChanges( var textPanel )
 				break;
 		}
 	}
-	else Hud_SetText( textPanel, Localize( c.values[ GetConVarInt( c.conVar ) ] ) )
+	else Hud_SetText( textPanel, Localize( GetSafeEnumValueText( c ) ) )
 }
 
 void function ThrowInvalidValue( string desc )
@@ -1043,7 +1083,10 @@ void function ThrowInvalidValue( string desc )
 void function UpdateEnumSetting( var button )
 {
 	int scriptId = int( Hud_GetScriptID( Hud_GetParent( button ) ) )
-	ConVarData c = file.filteredList[ scriptId + file.scrollOffset ]
+	int idx = scriptId + file.scrollOffset
+	if ( idx < 0 || idx >= file.filteredList.len() || scriptId < 0 || scriptId >= file.modPanels.len() )
+		return
+	ConVarData c = file.filteredList[ idx ]
 
 	var panel = file.modPanels[ scriptId ]
 
@@ -1054,15 +1097,23 @@ void function UpdateEnumSetting( var button )
 	if ( selectionVal == "main" )
 		return
 
+	if ( c.values.len() == 0 )
+	{
+		Hud_SetDialogListSelectionValue( button, "main" )
+		return
+	}
+
 	int enumVal = GetConVarInt( c.conVar )
 	if ( selectionVal == "next" ) // enum val += 1
 		enumVal = ( enumVal + 1 ) % c.values.len()
 	else // enum val -= 1
 	{
 		enumVal--
-		if ( enumVal == -1 )
+		if ( enumVal < 0 || enumVal >= c.values.len() )
 			enumVal = c.values.len() - 1
 	}
+	if ( enumVal < 0 || enumVal >= c.values.len() )
+		enumVal = 0
 
 	SetConVarInt( c.conVar, enumVal )
 	Hud_SetText( textPanel, c.values[ enumVal ] )

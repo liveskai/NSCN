@@ -113,9 +113,12 @@ void function SeekerIntroThread( entity player )
 	player.EndSignal( "OnDestroy" )
 	MuteHalfTime( player )
 
-	player.SetObserverModeStaticPosition( file.intermissionCam.GetOrigin() )
-	player.SetObserverModeStaticAngles( file.intermissionCam.GetAngles() )
-	player.StartObserverMode( OBS_MODE_STATIC_LOCKED )
+	if ( IsValid( file.intermissionCam ) )
+	{
+		player.SetObserverModeStaticPosition( file.intermissionCam.GetOrigin() )
+		player.SetObserverModeStaticAngles( file.intermissionCam.GetAngles() )
+		player.StartObserverMode( OBS_MODE_STATIC_LOCKED )
+	}
 	
 	wait ( file.hidingStartTime + file.hidingTime ) - Time()
 	UnMuteAll( player )
@@ -123,8 +126,12 @@ void function SeekerIntroThread( entity player )
 
 void function DelayedRoleAnnounce( entity player )
 {
+	if ( !IsValid( player ) )
+		return
+	player.EndSignal( "OnDestroy" )
 	wait 1.75
-	Remote_CallFunction_NonReplay( player, "ServerCallback_AnnounceHideAndSeekRole" )
+	if ( IsValid( player ) )
+		Remote_CallFunction_NonReplay( player, "ServerCallback_AnnounceHideAndSeekRole" )
 }
 
 void function GlobalSeekerIntroThread()
@@ -154,7 +161,9 @@ void function SetupHideAndSeekPlayer( entity player )
 	foreach ( entity weapon in player.GetMainWeapons() )
 		player.TakeWeapon( weapon.GetWeaponClassName() )
 	
-	player.TakeWeapon( player.GetOffhandWeapon( OFFHAND_ORDNANCE ).GetWeaponClassName() )
+	entity ordnance = player.GetOffhandWeapon( OFFHAND_ORDNANCE )
+	if ( IsValid( ordnance ) )
+		player.TakeWeapon( ordnance.GetWeaponClassName() )
 	
 	player.GiveWeapon( "mp_weapon_rocket_launcher" )
 	player.SetActiveWeaponByName( "mp_weapon_rocket_launcher" )
@@ -163,7 +172,9 @@ void function SetupHideAndSeekPlayer( entity player )
 
 	if ( player.GetTeam() == HIDEANDSEEK_TEAM_HIDER )
 	{
-		player.TakeWeapon( player.GetMeleeWeapon().GetWeaponClassName() )
+		entity melee = player.GetMeleeWeapon()
+		if ( IsValid( melee ) )
+			player.TakeWeapon( melee.GetWeaponClassName() )
 	
 		// set visibility flags if we're hiding, so seekers can't see us on intermission cam
 		if ( Time() - file.hidingStartTime < file.hidingTime )

@@ -9,6 +9,8 @@ string function ControllerButtonToStr( int buttonID )
 			return "%[Y_BUTTON|]%"
 		case BUTTON_X:
 			return "%[X_BUTTON|]%"
+		case BUTTON_BACK:
+			return "%[BACK|]%"
 	}
 	unreachable
 }

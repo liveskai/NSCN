@@ -85,6 +85,8 @@ void function MFDThink()
 		
 		imcMark = PickTeamMark( TEAM_IMC )
 		militiaMark = PickTeamMark( TEAM_MILITIA )
+		if ( !IsValid( imcMark ) || !IsValid( militiaMark ) )
+			continue
 		
 		level.mfdPendingMarkedPlayerEnt[ TEAM_IMC ].SetOwner( imcMark )
 		level.mfdPendingMarkedPlayerEnt[ TEAM_MILITIA ].SetOwner( militiaMark )
@@ -123,6 +125,9 @@ entity function PickTeamMark( int team )
 	int maxRounds
 	foreach ( entity player in GetPlayerArrayOfTeam( team ) )
 	{
+		if ( !( "roundsSincePicked" in player.s ) )
+			player.s.roundsSincePicked <- 0
+
 		if ( maxRounds < player.s.roundsSincePicked )
 		{
 			maxRounds = expect int( player.s.roundsSincePicked )
@@ -132,10 +137,17 @@ entity function PickTeamMark( int team )
 			possibleMarks.append( player )
 	}
 	
+	if ( possibleMarks.len() == 0 )
+		return null
+
 	entity mark = possibleMarks.getrandom()
 	foreach ( entity player in GetPlayerArrayOfTeam( team ) )
+	{
+		if ( !( "roundsSincePicked" in player.s ) )
+			player.s.roundsSincePicked <- 0
 		if ( player != mark )
 			player.s.roundsSincePicked++
+	}
 	
 	return mark
 }
@@ -153,8 +165,10 @@ void function MarkPlayers( entity imcMark, entity militiaMark )
 		// clear marks
 		level.mfdActiveMarkedPlayerEnt[ TEAM_IMC ].SetOwner( null )
 		level.mfdActiveMarkedPlayerEnt[ TEAM_MILITIA ].SetOwner( null )
-		imcMark.Minimap_Hide( TEAM_MILITIA, null )
-		militiaMark.Minimap_Hide( TEAM_IMC, null )
+		if ( IsValid( imcMark ) )
+			imcMark.Minimap_Hide( TEAM_MILITIA, null )
+		if ( IsValid( militiaMark ) )
+			militiaMark.Minimap_Hide( TEAM_IMC, null )
 		
 		foreach ( entity player in GetPlayerArray() )
 			Remote_CallFunction_NonReplay( player, "SCB_MarkedChanged" )
@@ -175,9 +189,13 @@ void function MarkPlayers( entity imcMark, entity militiaMark )
 		
 	// wait until mark dies
 	entity deadMark = expect entity( svGlobal.levelEnt.WaitSignal( "MarkKilled" ).mark )
+	if ( !IsValid( deadMark ) || !IsIMCOrMilitiaTeam( deadMark.GetTeam() ) )
+		return
 	
 	// award points
 	entity livingMark = GetMarked( GetOtherTeam( deadMark.GetTeam() ) )
+	if ( !IsValid( livingMark ) )
+		return
 	livingMark.SetPlayerGameStat( PGS_DEFENSE_SCORE, livingMark.GetPlayerGameStat( PGS_DEFENSE_SCORE ) + 1 )
 	
 	if( !HasPlayerCompletedMeritScore( livingMark ) )

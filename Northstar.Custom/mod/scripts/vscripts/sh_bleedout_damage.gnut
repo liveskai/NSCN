@@ -135,8 +135,11 @@ void function PlayerBleedoutGracePeriod( entity player )
 	
 	OnThreadEnd( function() : ( player )
 	{
-		player.ClearInvulnerable()
-		StopSoundOnEntity( player, "Player_Death_Begin" )
+		if ( IsValid( player ) )
+		{
+			player.ClearInvulnerable()
+			StopSoundOnEntity( player, "Player_Death_Begin" )
+		}
 	})
 	
 	player.SetInvulnerable()

@@ -62,6 +62,7 @@ struct
 	var chatroomMenu_chatroomWidget
 
 	var findGameButton
+	var matchmakingButton
 	var inviteRoomButton
 	var customButton // for handling our custom buttons!
 	var inviteFriendsButton
@@ -114,6 +115,10 @@ struct
 
 	bool isFDMode = false
 	bool shouldAutoOpenFDMenu = false
+
+	int lastMembershipRev = -1
+	bool lastHasActiveMatch = false
+	bool lastLeftEarly = false
 } file
 
 void function MenuLobby_Init()
@@ -177,6 +182,7 @@ void function InitLobbyMenu()
 
 	AddMenuFooterOption( menu, BUTTON_A, "#A_BUTTON_SELECT", "", null, ChatroomIsVisibleAndNotFocused )
 	AddMenuFooterOption( menu, BUTTON_B, "#B_BUTTON_BACK", "#BACK" )
+	AddMenuFooterOption( menu, BUTTON_Y, "#Y_BUTTON_ELO_LEADERBOARD", "#ELO_LEADERBOARD_TITLE", OpenNorthstarEloLeaderboardMenu )
 	AddMenuFooterOption( menu, BUTTON_BACK, "#BACK_BUTTON_POSTGAME_REPORT", "#POSTGAME_REPORT", OpenPostGameMenu, IsPostGameMenuValid )
 	AddMenuFooterOption( menu, BUTTON_TRIGGER_RIGHT, "#R_TRIGGER_CHAT", "", null, IsVoiceChatPushToTalk )
 
@@ -236,11 +242,17 @@ void function SetupComboButtonTest( var menu )
 	int buttonIndex = 0
 	file.playHeader = AddComboButtonHeader( comboStruct, headerIndex, "#MENU_HEADER_PLAY" )
 	
-	// server browser
+	// server browser (leftmost)
 	file.findGameButton = AddComboButton( comboStruct, headerIndex, buttonIndex++, "#MENU_TITLE_SERVER_BROWSER" )
 	file.lobbyButtons.append( file.findGameButton )
 	Hud_SetLocked( file.findGameButton, true )
 	Hud_AddEventHandler( file.findGameButton, UIE_CLICK, OpenServerBrowser )
+
+	// matchmaking (Find Game)
+	file.matchmakingButton = AddComboButton( comboStruct, headerIndex, buttonIndex++, "#MENU_TITLE_FIND_GAME" )
+	file.lobbyButtons.append( file.matchmakingButton )
+	Hud_SetLocked( file.matchmakingButton, true )
+	Hud_AddEventHandler( file.matchmakingButton, UIE_CLICK, BigPlayButton1_Activate )
 
 	// private match
 	file.inviteRoomButton = AddComboButton( comboStruct, headerIndex, buttonIndex++, "#PRIVATE_MATCH" )
@@ -251,11 +263,8 @@ void function SetupComboButtonTest( var menu )
 	file.lobbyButtons.append( file.customButton )
 	Hud_AddEventHandler( file.customButton, UIE_CLICK, OnCustomClantagButton_Activate )
 
-	file.inviteFriendsButton = AddComboButton( comboStruct, headerIndex, buttonIndex++, "#MENU_TITLE_INVITE_FRIENDS" )
-	Hud_AddEventHandler( file.inviteFriendsButton, UIE_CLICK, InviteFriendsIfAllowed )
-
-	Hud_SetEnabled( file.inviteFriendsButton, false )
-	Hud_SetVisible( file.inviteFriendsButton, false )
+	// combo_buttons.res has 4 columns per row (ButtonRow0x0..0x3); inviteFriendsButton stays unused.
+	file.inviteFriendsButton = null
 
 	// file.toggleMenuModeButton = AddComboButton( comboStruct, headerIndex, buttonIndex++, "#MENU_LOBBY_SWITCH_FD" )
 	// Hud_AddEventHandler( file.toggleMenuModeButton, UIE_CLICK, ToggleLobbyMode )
@@ -335,9 +344,7 @@ void function SetupComboButtonTest( var menu )
 		var soundButton = AddComboButton( comboStruct, headerIndex, buttonIndex++, "#VIDEO" )
 		Hud_AddEventHandler( soundButton, UIE_CLICK, AdvanceMenuEventHandler( GetMenu( "VideoMenu" ) ) )
 	#endif
-	// MOD SETTINGS
-	var modSettingsButton = AddComboButton( comboStruct, headerIndex, buttonIndex++, "#MOD_SETTINGS" )
-	Hud_AddEventHandler( modSettingsButton, UIE_CLICK, AdvanceMenuEventHandler( GetMenu( "ModSettings" ) ) )
+	AddNSCNSettingsButtons( comboStruct, headerIndex, buttonIndex )
 
 	comboStruct.navUpButtonDisabled = true
 	comboStruct.navDownButton = file.genUpButton
@@ -407,7 +414,8 @@ void function CreatePartyAndInviteFriends()
 			ClientCommand( "createparty" )
 			WaitFrameOrUntilLevelLoaded()
 		}
-		InviteFriends( file.inviteFriendsButton )
+		if ( file.inviteFriendsButton != null )
+			InviteFriends( file.inviteFriendsButton )
 	}
 	else
 	{
@@ -522,6 +530,29 @@ void function Lobby_RefreshButtons()
 	{
 		Hud_SetText( Hud_GetChild( menu, "MenuTitle" ), "#MULTIPLAYER" )
 	}
+
+	Lobby_UpdateMatchmakingButton( true )
+}
+
+void function Lobby_UpdateMatchmakingButton( bool force = false )
+{
+	if ( file.matchmakingButton == null )
+		return
+
+	int rev = NSMatchmakingMembershipRevision()
+	bool hasActiveMatch = NSMatchmakingHasActiveMatch()
+	bool leftEarly = NSMatchmakingHasForfeitedMatch()
+	if ( !force && rev == file.lastMembershipRev && hasActiveMatch == file.lastHasActiveMatch && leftEarly == file.lastLeftEarly )
+		return
+
+	file.lastMembershipRev = rev
+	file.lastHasActiveMatch = hasActiveMatch
+	file.lastLeftEarly = leftEarly
+
+	string label = "#MENU_TITLE_FIND_GAME"
+	if ( hasActiveMatch )
+		label = leftEarly ? "#NSCN_MATCH_IN_PROGRESS" : "#NSCN_REJOIN_MATCH"
+	ComboButton_SetText( file.matchmakingButton, label )
 }
 
 void function OnLobbyMenu_Open()
@@ -532,6 +563,10 @@ void function OnLobbyMenu_Open()
 	InitDLCStore()
 
 	thread UpdateCachedNewItems()
+	if ( file.putPlayerInMatchmakingAfterDelay && NSUpdateIsBlockingPlay() )
+	{
+		file.putPlayerInMatchmakingAfterDelay = false
+	}
 	if ( file.putPlayerInMatchmakingAfterDelay )
 	{
 		entity player = GetUIPlayer()
@@ -657,8 +692,11 @@ void function LobbyMenuUpdate( var menu )
 	{
 		bool inPendingOpenInvite = InPendingOpenInvite()
 		Hud_SetLocked( file.findGameButton, !IsPartyLeader() || inPendingOpenInvite )
+		Hud_SetLocked( file.matchmakingButton, !IsPartyLeader() || inPendingOpenInvite || NSMatchmakingHasForfeitedMatch() )
+		Lobby_UpdateMatchmakingButton()
 		Hud_SetLocked( file.inviteRoomButton, IsOpenInviteVisible() || GetPartySize() > 1 || inPendingOpenInvite )
-		Hud_SetLocked( file.inviteFriendsButton, inPendingOpenInvite )
+		if ( file.inviteFriendsButton != null )
+			Hud_SetLocked( file.inviteFriendsButton, inPendingOpenInvite )
 
 		bool canGenUp = false
 		if ( GetUIPlayer() )
@@ -911,6 +949,8 @@ void function UpdateMatchmakingStatus()
 
 	while ( true )
 	{
+		Lobby_UpdateMatchmakingButton()
+
 		int lobbyType = GetLobbyTypeScript()
 		string matchmakingStatus = GetMyMatchmakingStatus()
 		bool isConnectingToMatch = matchmakingStatus == "#MATCHMAKING_MATCH_CONNECTING"
@@ -1021,11 +1061,11 @@ void function UpdateMatchmakingStatus()
 					}
 
 					string etaStr = ""
-					if ( !etaSeconds && !isConnectingToMatch )
+					if ( !etaSeconds && matchmakingStatus == "#MATCHMAKING_QUEUED" )
 					{
 						matchmakingStatus = "#MATCHMAKING_SEARCHING_FOR_MATCH"
 					}
-					else
+					else if ( etaSeconds > 0 )
 					{
 						int now = int( Time() )
 						int etaTime = now + etaSeconds
@@ -1058,6 +1098,7 @@ void function UpdateMatchmakingStatus()
 					Hud_Show( statusEl )
 					RuiSetString( Hud_GetRui( statusEl ), "statusText", "" )
 					RuiSetInt( Hud_GetRui( statusEl ), "playlistCount", 0 )
+					MatchmakingSetSearchText( matchmakingStatus )
 				}
 			}
 		}
@@ -1182,6 +1223,31 @@ void function BigPlayButton1_Activate( var button )
 {
 	if ( Hud_IsLocked( button ) )
 		return
+
+	if ( NSMatchmakingHasActiveMatch() )
+	{
+		if ( NSMatchmakingHasForfeitedMatch() )
+		{
+			Lobby_UpdateMatchmakingButton( true )
+			return
+		}
+
+		SendOpenInvite( false )
+		if ( NSRejoinActiveMatch() )
+		{
+			var searchMenu = GetMenu( "SearchMenu" )
+			if ( !IsMenuInMenuStack( searchMenu ) )
+			{
+				CloseAllDialogs()
+				AdvanceMenu( searchMenu )
+			}
+			return
+		}
+
+		Lobby_UpdateMatchmakingButton( true )
+		if ( NSMatchmakingHasActiveMatch() )
+			return
+	}
 
 	SendOpenInvite( false )
 	OpenSelectedPlaylistMenu()

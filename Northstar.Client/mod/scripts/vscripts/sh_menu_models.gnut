@@ -125,6 +125,7 @@
 	} file
 
 	global function MenuModels_Init
+	global function ResendMapSupportsMenuModels
 	global function MenuMapEntitiesExist
 #endif //CLIENT
 
@@ -255,6 +256,12 @@
 
 		RegisterSignal( "UpdateCallsign" )
     }
+
+	// The UI VM restarts on a display mode change without a level load, and forgets what MenuModels_Init() told it.
+	void function ResendMapSupportsMenuModels()
+	{
+		RunUIScript( "UpdateUIMapSupportsMenuModels", clGlobal.mapSupportsMenuModels )
+	}
 
 	bool function MenuMapEntitiesExist()
 	{

@@ -339,7 +339,7 @@ void function RodeoBatteryRemoval( entity pilot )
 
 	if ( !playerHadBattery )
 	{
-		AddPlayerScore( pilot, "PilotBatteryStolen" )
+		AddPlayerScore( pilot, "PilotBatteryStolen", pilot )
 		entity battery = Rodeo_CreateBatteryPack( titan )
 		Rodeo_PilotPicksUpBattery( pilot, battery )
 		thread BatteryThiefHighlight( pilot )
@@ -554,7 +554,6 @@ function PlayerBeginsTitanRodeo( entity player, RodeoPackageStruct rodeoPackage,
 	OnThreadEnd(
 		function () : ( player, soul, sameTeam, rodeoTitan, playerHadBatteryAtStartOfRodeo )
 		{
-			RodeoPackageStruct rodeoPackage = player.p.rodeoPackage
 			entity newRodeoTitan = rodeoTitan
 
 			//Clear the rodeo alert and update the newRodeoTitan to be the soul's titan
@@ -581,19 +580,21 @@ function PlayerBeginsTitanRodeo( entity player, RodeoPackageStruct rodeoPackage,
 				{
 					string titanType = GetSoulTitanSubClass( soul )
 					entity batteryContainer = soul.soul.batteryContainer
-					batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up" ) )
+					if ( IsValid( batteryContainer ) )
+						batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up" ) )
 					soul.soul.batteryContainerBeingUsed = false
 
 				}
 
 				// if the player is invalid, we still need to enable rodeo on the titan
 				// normally this would happen in Rodeo_Detach(), but that only works if the player is valid
-				if ( !IsValid( player ) )
+				if ( !IsValid( player ) && IsValid( newRodeoTitan ) )
 					EnableTitanRodeo( newRodeoTitan )
 			}
 
 			if ( IsValid( player ) )
 			{
+				RodeoPackageStruct rodeoPackage = player.p.rodeoPackage
 				player.Signal( "RodeoOver" )
 				player.SetNameVisibleToFriendly( true ) // show name of the pilot again
 				player.SetNameVisibleToEnemy( true )
@@ -613,14 +614,18 @@ function PlayerBeginsTitanRodeo( entity player, RodeoPackageStruct rodeoPackage,
 
 				if ( IsAlive( player ) )
 				{
-					int attachIndex = newRodeoTitan.LookupAttachment( rodeoPackage.attachPoint )
-					vector startPos = newRodeoTitan.GetAttachmentOrigin( attachIndex )
-
-					if ( !PlayerCanTeleportHere( player, startPos, newRodeoTitan ) )
+					vector startPos = player.GetOrigin()
+					if ( IsValid( newRodeoTitan ) )
 					{
-						startPos = newRodeoTitan.GetOrigin()
+						int attachIndex = newRodeoTitan.LookupAttachment( rodeoPackage.attachPoint )
+						startPos = newRodeoTitan.GetAttachmentOrigin( attachIndex )
+
 						if ( !PlayerCanTeleportHere( player, startPos, newRodeoTitan ) )
-							startPos = player.GetOrigin()
+						{
+							startPos = newRodeoTitan.GetOrigin()
+							if ( !PlayerCanTeleportHere( player, startPos, newRodeoTitan ) )
+								startPos = player.GetOrigin()
+						}
 					}
 
 					thread PlayerJumpsOffRodeoTarget( player, newRodeoTitan, startPos )
@@ -639,6 +644,7 @@ function PlayerBeginsTitanRodeo( entity player, RodeoPackageStruct rodeoPackage,
 	soul.EndSignal( "OnTitanDeath" )
 	soul.EndSignal( "OnDestroy" )
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "RodeoOver" )
 
 	string rodeoTitanType = rodeoPackage.rodeoTargetType
@@ -731,13 +737,15 @@ void function ManagePlayerWeaponDeployment( entity player, entity titanSoul )
 	titanSoul.EndSignal( "OnTitanDeath" )
 	titanSoul.EndSignal( "OnDestroy" )
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 	player.EndSignal( "RodeoOver" )
 	player.EndSignal( "FriendlyRodeoDeployWeapon" )
 
 	OnThreadEnd(
 	function() : ( player )
 		{
-			DeployAndEnableWeapons( player )
+			if ( IsValid( player ) )
+				DeployAndEnableWeapons( player )
 		}
 	)
 
@@ -1050,7 +1058,8 @@ void function PlayerThrowsGrenadeInHatch( entity rodeoPilot, entity rodeoTitan, 
 			if ( IsValid( titanSoul ) )
 			{
 				titanSoul.soul.batteryContainerBeingUsed = false
-				titanSoul.soul.batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up" ) )
+				if ( IsValid( titanSoul.soul.batteryContainer ) )
+					titanSoul.soul.batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up" ) )
 			}
 
 			if ( !IsValid( rodeoPilot ) )
@@ -1177,26 +1186,29 @@ void function PlayerAppliesBatteryPack( entity rodeoPilot, entity rodeoTitan, en
 			if ( IsValid( battery ) )
 				battery.Show()
 
-			entity batteryContainer = titanSoul.soul.batteryContainer
-			if ( IsValid( batteryContainer ) )
+			if ( IsValid( titanSoul ) )
 			{
-				if ( IsValid( battery ) )
+				entity batteryContainer = titanSoul.soul.batteryContainer
+				if ( IsValid( batteryContainer ) )
 				{
-					batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up" ) )
-				}
-				else
-				{
-					batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up_idle" ) )
-					batteryContainer.Anim_DisableSequenceTransition()
+					if ( IsValid( battery ) )
+					{
+						batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up" ) )
+					}
+					else
+					{
+						batteryContainer.Anim_Play( GetAnimFromAlias( titanType, "hatch_rodeo_up_idle" ) )
+						batteryContainer.Anim_DisableSequenceTransition()
 
-				}
+					}
 
-				if ( IsValid( rodeoPilot ) && IsValid( titanSoul ) )
-				{
-					delaythread( 0.1 ) PlayerAppliesBatteryPack_DelayedClearSyncedEntity( rodeoPilot, titanSoul )
-				}
+					if ( IsValid( rodeoPilot ) )
+					{
+						delaythread( 0.1 ) PlayerAppliesBatteryPack_DelayedClearSyncedEntity( rodeoPilot, titanSoul )
+					}
 
-				titanSoul.soul.batteryContainerBeingUsed = false
+					titanSoul.soul.batteryContainerBeingUsed = false
+				}
 			}
 
 
@@ -1366,12 +1378,12 @@ void function Rodeo_ApplyBatteryDelayed( entity player, table<string,bool> e )
 	wait 0.4 // delay so that it applies the battery when the player is inside the titan, so he can see the health bar change
 
 	if ( IsValid( soul.GetTitan() ) )
-		Rodeo_ApplyBatteryToTitan( dummyBattery, soul.GetTitan() )
+		Rodeo_ApplyBatteryToTitan( dummyBattery, soul.GetTitan(), player )
 }
 
 void function Rodeo_GiveExecutingTitanABattery( entity attacker )
 {
-	Rodeo_ApplyBatteryToTitan( null, attacker )
+	Rodeo_ApplyBatteryToTitan( null, attacker, attacker )
 	MessagePlayerGivingBatteryToTitan( attacker, attacker, eEventNotifications.Rodeo_TitanPickedUpBattery, -1, false )
 }
 
@@ -1735,7 +1747,7 @@ void function Rodeo_RemoveAllBatteriesOffPlayer( entity player ) //Meant to be u
 	}
 }
 
-void function Rodeo_ApplyBatteryToTitan( entity battery, entity titan )
+void function Rodeo_ApplyBatteryToTitan( entity battery, entity titan, entity giver = null )
 {
 	entity soul = titan.GetTitanSoul()
 
@@ -1805,16 +1817,26 @@ void function Rodeo_ApplyBatteryToTitan( entity battery, entity titan )
 
 		int addHealth = int( healingAmount * frac )
 
+		#if SERVER && MP
+			// Baseline after any reserve-to-hull conversion, not the old reserve HP.
+			int beforeBattery = titan.GetHealth()
+		#endif
 		int totalHealth = minint( titan.GetMaxHealth(), titan.GetHealth() + addHealth )
 		if ( soul.IsDoomed() && batteryIsAmped )
 		{
 			UndoomTitan( titan, 1 )
 			soul.SetShieldHealth( soul.GetShieldHealthMax() )
+			#if SERVER && MP
+				CombatLog_OnHeal( titan, giver, titan.GetHealth(), shieldHealth, "amped_battery" )
+			#endif
 		}
 		else
 		{
 			titan.SetHealth( totalHealth )
 			soul.SetShieldHealth( soul.GetShieldHealthMax() )
+			#if SERVER && MP
+				CombatLog_OnHeal( titan, giver, beforeBattery, shieldHealth, batteryIsAmped ? "amped_battery" : "battery" )
+			#endif
 		}
 	}
 
@@ -1882,7 +1904,7 @@ void function Rodeo_OnTouchBatteryPack_Internal( entity player, entity batteryPa
 			}
 			bool amped = IsAmpedBattery( batteryPack )
 
-			Rodeo_ApplyBatteryToTitan( batteryPack, player )
+			Rodeo_ApplyBatteryToTitan( batteryPack, player, player )
 			MessagePlayerGivingBatteryToTitan( player, player, eEventNotifications.Rodeo_TitanPickedUpBattery, -1, amped )
 		}
 		return
@@ -1893,7 +1915,7 @@ void function Rodeo_OnTouchBatteryPack_Internal( entity player, entity batteryPa
 			Battery_StopFX( batteryPack ) //Will be turned on again when player loses cloak
 
 		Rodeo_PilotPicksUpBattery( player, batteryPack )
-		AddPlayerScore( player, "PilotBatteryPickup" )
+		AddPlayerScore( player, "PilotBatteryPickup", player )
 //		MessageToPlayer( player, eEventNotifications.Rodeo_PilotPickedUpBattery )
 		return
 	}
@@ -1916,9 +1938,9 @@ void function Rodeo_PilotAddsBatteryToFriendlyTitan( entity rider, entity titan 
 	if ( file.applyBatteryCallback != null )
 		file.applyBatteryCallback( rider, titan, battery )
 
-	Rodeo_ApplyBatteryToTitan( battery, titan ) //This destroys the battery
+	Rodeo_ApplyBatteryToTitan( battery, titan, rider ) //This destroys the battery
 
-	AddPlayerScore( rider, "PilotBatteryApplied" )
+	AddPlayerScore( rider, "PilotBatteryApplied", rider )
 
 	EmitSoundOnEntityOnlyToPlayer( rider, rider, PILOT_APPLIES_BATTERY_TO_TITAN_HEALTH_RESTORED_SOUND )
 
@@ -2039,17 +2061,31 @@ bool function ClientCommand_OfferRodeoBattery( entity player, array<string> args
 	if ( args.len() != 1 )
 		return true
 
-	int friendlyTitanEntIndex = args[ 0 ].tointeger()
+	int friendlyTitanEntIndex
+	entity friendlyTitan
+	try
+	{
+		friendlyTitanEntIndex = args[ 0 ].tointeger()
 
-	if ( friendlyTitanEntIndex < 1 ) //Data sanitation. GetEntByIndex() will assert if passed a negative number. 0 is always world spawn, so the first valid argument is 1
+		if ( friendlyTitanEntIndex < 1 || friendlyTitanEntIndex >= 16384 ) //Data sanitation. GetEntByIndex() asserts on negative indices and crashes at >= 0x4000 (MAX_ENT_IDX). 0 is always world spawn, so the first valid argument is 1
+			return true
+
+		friendlyTitan = GetEntByIndex( friendlyTitanEntIndex )
+	}
+	catch ( ex )
+	{
 		return true
+	}
 
-	entity friendlyTitan = GetEntByIndex( friendlyTitanEntIndex )
+	if ( !IsValid( friendlyTitan ) )
+		return true
 
 	if ( !ShouldShowOfferRodeoBatteryHint( player, friendlyTitan ) )
 		return true
 
 	entity battery = GetBatteryOnBack( player )
+	if ( !IsValid( battery ) )
+		return true
 
 	MessageToPlayer( friendlyTitan, eEventNotifications.Rodeo_FriendlyPickedUpBattery, player, battery.GetEncodedEHandle() )
 
@@ -2268,11 +2304,13 @@ void function PostRodeoAirControl( entity player )
 	player.Signal( "PostRodeoAirControl" )
 	player.EndSignal( "PostRodeoAirControl" )
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 
 	OnThreadEnd(
 		function() : ( player )
 		{
-			RestorePlayerAirControl( player )
+			if ( IsValid( player ) )
+				RestorePlayerAirControl( player )
 		}
 	)
 
@@ -2412,7 +2450,8 @@ void function RodeoForceNuke( entity pilot )
 	if ( !IsValid( titan ) )
 		return
 
-	if ( !titan.IsNPC() || titan.GetTitanSoul().IsEjecting() )
+	entity soul = titan.GetTitanSoul()
+	if ( !titan.IsNPC() || !IsValid( soul ) || soul.IsEjecting() )
 		return
 
 	table damageTable =
@@ -2425,13 +2464,16 @@ void function RodeoForceNuke( entity pilot )
 	}
 	titan.TakeDamage( 1, pilot, pilot, damageTable )
 
-	if ( !IsAlive( titan ) || titan.GetTitanSoul().IsEjecting() )
+	if ( !IsValid( titan ) || !IsAlive( titan ) )
+		return
+
+	soul = titan.GetTitanSoul()
+	if ( !IsValid( soul ) || soul.IsEjecting() )
 		return
 
 	DeductSuperRodeoGrenade( pilot, 1 )
 
 	// THROW RODEO RIDER OFF
-	entity soul = titan.GetTitanSoul()
 	soul.soul.nukeAttacker = pilot
 	NPC_SetNuclearPayload( titan )
 

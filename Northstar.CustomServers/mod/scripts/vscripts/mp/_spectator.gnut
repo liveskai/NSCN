@@ -210,9 +210,13 @@ bool function ClientCommandCallback_spec_mode( entity player, array<string> args
 	// currently unsure how this actually gets called on client, works through console and has references in client.dll tho
 	if ( player.GetObserverMode() == OBS_MODE_CHASE )
 	{
+		entity target = player.GetObserverTarget()
+		if ( !IsValid( target ) )
+			return true
+
 		// set to first person spectate		
 		player.SetSpecReplayDelay( FIRST_PERSON_SPECTATOR_DELAY )
-		player.SetViewEntity( player.GetObserverTarget(), true )
+		player.SetViewEntity( target, true )
 		player.StartObserverMode( OBS_MODE_IN_EYE )
 	}
 	else if ( player.GetObserverMode() == OBS_MODE_IN_EYE )

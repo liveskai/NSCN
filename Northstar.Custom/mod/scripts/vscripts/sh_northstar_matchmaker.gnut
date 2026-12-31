@@ -4,62 +4,1055 @@ global function Sh_Northstar_MatchMaker_Init
 global function ServerCallback_ClientBackToLobby
 #endif
 
-const float MATCH_OVER_GRACE_PERIOD = 10.0 // add 1000ms grace period for clients to disconnect
+#if SERVER
+global function MatchResult_IsActiveGameplayState
+global function MatchResult_IsPlayingParticipant
+global function MatchResult_ResolveHumanAttacker
+global function MatchResult_ResolvePlayerTitanOwner
+global function Matchmaker_OnEntityDamaged
+global function Matchmaker_OnFlagCaptured
+global function Matchmaker_OnFlagReturned
+global function Matchmaker_OnPointCaptured
+global function Matchmaker_AddDefenseTime
+global function MatchResult_GetPlayerStatsSnapshot
+global function MatchResult_GetActiveDurationSeconds
+#endif
+
+const float MATCH_OVER_GRACE_PERIOD = 10.0 // grace period for clients to receive return-to-lobby RPC
+const float MATCH_OVER_PERSISTENCE_MAX_WAIT = 8.0 // max seconds to wait for end-of-match persistence writes before sending clients to lobby
+const float MATCH_OVER_FORCE_KICK_WAIT = 20.0 // max seconds to wait for players to leave before forcibly kicking remaining players
+const float MATCH_RESULT_ACK_MAX_WAIT = 10.0 // max seconds to wait for MatchResultReport ack before quitting
+
+#if SERVER
+struct MatchResultPlayerRecord
+{
+	string uid
+	int team = 0
+	int score = 0
+	int lastEntityScore = 0
+	int kills = 0
+	int deaths = 0
+	int assists = 0
+	int pilotKills = 0
+	int titanKills = 0
+	int npcKills = 0
+	int pilotDeaths = 0
+	int pilotAssists = 0
+	int titanDeaths = 0
+	int titanAssists = 0
+	float pilotDamage = 0.0
+	float titanDamage = 0.0
+	float damageDealt = 0.0
+	float damageTaken = 0.0
+	int headshots = 0
+	int flagsCaptured = 0
+	int flagsReturned = 0
+	int pointsCaptured = 0
+	float cpDefenseSeconds = 0.0
+	float activePlaySeconds = 0.0
+	bool connected = false
+	bool leftEarly = false
+}
+
+struct
+{
+	table<string, MatchResultPlayerRecord> playerRecords
+	table<string, int> lastSyncedPlayerTeam
+	float activeDurationSeconds = 0.0
+	float lastClockTickTime = 0.0
+	bool clockThreadRunning = false
+	bool matchFrozen = false
+	bool resultSubmitted = false
+	bool matchEnded = false
+} file
+#endif
 
 void function Sh_Northstar_MatchMaker_Init()
 {
-    AddCallback_OnRegisteringCustomNetworkVars( RegisterNorthstarMatchMakerNetworkFunctions )
+	AddCallback_OnRegisteringCustomNetworkVars( RegisterNorthstarMatchMakerNetworkFunctions )
 
-    // server's callbacks
-    #if SERVER
-        AddCallback_MatchIsOver( OnGameMatchOver )
-    #endif
+	// server's callbacks
+	#if SERVER
+		AddCallback_EntitiesDidLoad( MatchResult_OnEntitiesDidLoad )
+		AddCallback_GameStateEnter( eGameState.Playing, MatchResult_OnActiveGameplayEnter )
+		AddCallback_GameStateEnter( eGameState.SwitchingSides, MatchResult_SyncMatchClock )
+		AddCallback_GameStateEnter( eGameState.SuddenDeath, MatchResult_OnActiveGameplayEnter )
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, MatchResult_OnWinnerDetermined )
+		AddCallback_GameStateEnter( eGameState.Epilogue, MatchResult_OnGameplayEnded )
+		AddCallback_GameStateEnter( eGameState.Postmatch, MatchResult_OnPostmatchEnter )
+		AddCallback_OnClientConnected( MatchResult_OnClientConnected )
+		AddCallback_OnClientDisconnected( MatchResult_OnClientDisconnected )
+		AddCallback_OnPlayerKilled( MatchResult_OnPlayerKilled )
+		AddCallback_OnNPCKilled( MatchResult_OnNPCKilled )
+		AddCallback_MatchIsOver( OnGameMatchOver )
+	#endif
 }
 
 void function RegisterNorthstarMatchMakerNetworkFunctions()
 {
-    Remote_RegisterFunction( "ServerCallback_ClientBackToLobby" )
+	Remote_RegisterFunction( "ServerCallback_ClientBackToLobby" )
 }
 
 #if CLIENT
 void function ServerCallback_ClientBackToLobby()
 {
-    entity player = GetLocalClientPlayer()
-    if ( IsValid( player ) )
-    {
-        player.ClientCommand( "ns_start_reauth_and_leave_to_lobby" )
-    }
+	entity player = GetLocalClientPlayer()
+	if ( IsValid( player ) )
+	{
+		player.ClientCommand( "ns_start_reauth_and_leave_to_lobby" )
+	}
 }
 #endif
 
 #if SERVER
-void function OnGameMatchOver( MatchOverStruct matchStruct )
+bool function MatchResult_IsActiveGameplayState()
 {
-    if ( ShouldSendClientsBackToLobby() )
+	if ( file.matchFrozen || file.matchEnded )
+		return false
+	int gs = GetGameState()
+	return gs == eGameState.Playing || gs == eGameState.SuddenDeath
+}
+
+bool function MatchResult_IsHumanPlayer( entity ent )
+{
+	return IsValid( ent ) && ent.IsPlayer() && !ent.IsBot()
+}
+
+bool function MatchResult_IsPlayingParticipant( entity player )
+{
+	if ( !MatchResult_IsHumanPlayer( player ) )
+		return false
+	if ( IsPrivateMatchSpectator( player ) )
+		return false
+	int team = player.GetTeam()
+	if ( team == TEAM_UNASSIGNED || team == TEAM_BOTH )
+		return false
+	return true
+}
+
+entity function MatchResult_ResolveHumanAttacker( entity attacker )
+{
+	if ( !IsValid( attacker ) )
+		return null
+
+	if ( attacker.IsPlayer() )
+		return attacker.IsBot() ? null : attacker
+
+	if ( attacker.IsNPC() )
 	{
-		foreach ( entity player in GetPlayerArray() )
+		if ( attacker.IsTitan() )
 		{
-			if ( !NSIsPlayerLocalPlayer( player ) )
-				Remote_CallFunction_NonReplay( player, "ServerCallback_ClientBackToLobby" )
+			entity soul = attacker.GetTitanSoul()
+			if ( IsValid( soul ) )
+			{
+				entity soulOwner = soul.GetBossPlayer()
+				if ( MatchResult_IsHumanPlayer( soulOwner ) )
+					return soulOwner
+			}
+			if ( IsPetTitan( attacker ) )
+			{
+				entity petOwner = GetPetTitanOwner( attacker )
+				if ( MatchResult_IsHumanPlayer( petOwner ) )
+					return petOwner
+			}
 		}
 
-        // we add delay before changing the map, so clients can receive remotecall
-        if ( matchStruct.mapChangeDelay < MATCH_OVER_GRACE_PERIOD )
-		    matchStruct.mapChangeDelay = MATCH_OVER_GRACE_PERIOD
+		entity boss = attacker.GetBossPlayer()
+		if ( MatchResult_IsHumanPlayer( boss ) )
+			return boss
 	}
 
-    if ( ShouldQuitServerAfterMatch() )
-    {
-        matchStruct.shouldChangeMap = false // never change map cause we're gonna quit the server
-        thread QuitServerAfterAllPlayersLeave()
-    }
+	return null
+}
+
+entity function MatchResult_ResolvePlayerTitanOwner( entity titan )
+{
+	if ( !IsValid( titan ) || !titan.IsTitan() )
+		return null
+
+	if ( titan.IsPlayer() )
+		return titan.IsBot() ? null : titan
+
+	if ( titan.IsNPC() )
+	{
+		entity soul = titan.GetTitanSoul()
+		if ( IsValid( soul ) )
+		{
+			entity soulOwner = soul.GetBossPlayer()
+			if ( MatchResult_IsHumanPlayer( soulOwner ) )
+				return soulOwner
+		}
+
+		entity boss = titan.GetBossPlayer()
+		if ( MatchResult_IsHumanPlayer( boss ) )
+			return boss
+
+		if ( IsPetTitan( titan ) )
+		{
+			entity petOwner = GetPetTitanOwner( titan )
+			if ( MatchResult_IsHumanPlayer( petOwner ) )
+				return petOwner
+		}
+	}
+
+	return null
+}
+
+MatchResultPlayerRecord ornull function MatchResult_GetOrCreateRecord( entity player )
+{
+	if ( !MatchResult_IsHumanPlayer( player ) )
+		return null
+
+	string uid = player.GetUID()
+	if ( uid == "" )
+		return null
+
+	if ( !( uid in file.playerRecords ) )
+	{
+		MatchResultPlayerRecord rec
+		rec.uid = uid
+		rec.team = player.GetTeam()
+		rec.connected = true
+		file.playerRecords[ uid ] <- rec
+	}
+	return file.playerRecords[ uid ]
+}
+
+bool function MatchResult_IsTwoTeamMatch()
+{
+	return !IsLobby() && !IsFFAGame() && !IsFDMode( GAMETYPE )
+}
+
+void function MatchResult_SyncTwoTeamMode()
+{
+	NSSetMatchmakingTwoTeamMode( MatchResult_IsTwoTeamMatch() )
+}
+
+void function MatchResult_SyncPlayerTeamToMaster( entity player )
+{
+	if ( !MatchResult_IsHumanPlayer( player ) )
+		return
+
+	string uid = player.GetUID()
+	if ( uid == "" )
+		return
+
+	if ( !MatchResult_IsTwoTeamMatch() || IsPrivateMatchSpectator( player ) )
+	{
+		if ( uid in file.lastSyncedPlayerTeam )
+		{
+			delete file.lastSyncedPlayerTeam[ uid ]
+			NSClearMatchmakingPlayerTeam( uid )
+		}
+		return
+	}
+
+	int team = player.GetTeam()
+	if ( team == TEAM_IMC || team == TEAM_MILITIA )
+	{
+		if ( !( uid in file.lastSyncedPlayerTeam ) || file.lastSyncedPlayerTeam[ uid ] != team )
+		{
+			file.lastSyncedPlayerTeam[ uid ] <- team
+			NSSetMatchmakingPlayerTeam( uid, team )
+		}
+	}
+	else if ( uid in file.lastSyncedPlayerTeam )
+	{
+		delete file.lastSyncedPlayerTeam[ uid ]
+		NSClearMatchmakingPlayerTeam( uid )
+	}
+}
+
+void function MatchResult_SyncMatchClock()
+{
+	if ( IsLobby() || IsFDMode( GAMETYPE ) || IsRoundBased() || !GameState_IsTimerBased() )
+	{
+		NSClearMatchmakingClock()
+		return
+	}
+
+	int totalLimit = int( GameMode_GetTimeLimit( GAMETYPE ) * 60.0 + 0.5 )
+	if ( totalLimit <= 0 )
+	{
+		NSClearMatchmakingClock()
+		return
+	}
+
+	int gs = GetGameState()
+	if ( gs == eGameState.Playing )
+	{
+		var rawEndTime = GetServerVar( "gameEndTime" )
+		if ( rawEndTime == null )
+			return
+		float endTime = expect float( rawEndTime )
+		int rem = int( max( 0.0, endTime - Time() ) + 0.5 )
+		if ( GameState_IsSwitchSidesBased() && !GameState_HasSwitchedSides() )
+			rem += totalLimit / 2
+		rem = minint( totalLimit, maxint( 0, rem ) )
+		NSSetMatchmakingClock( totalLimit, rem )
+	}
+	else if ( gs == eGameState.SwitchingSides )
+	{
+		NSSetMatchmakingClock( totalLimit, totalLimit / 2 )
+	}
+	else if ( gs == eGameState.SuddenDeath )
+	{
+		NSSetMatchmakingClock( totalLimit, 0 )
+	}
+}
+
+void function MatchResult_OnEntitiesDidLoad()
+{
+	file.lastSyncedPlayerTeam.clear()
+	MatchResult_SyncTwoTeamMode()
+	NSClearMatchmakingClock()
+}
+
+void function MatchResult_SyncScoreAndTeam( entity player, MatchResultPlayerRecord rec )
+{
+	if ( !IsValid( player ) )
+		return
+
+	int team = player.GetTeam()
+	if ( team != TEAM_UNASSIGNED && team != TEAM_BOTH )
+		rec.team = team
+	MatchResult_SyncPlayerTeamToMaster( player )
+
+	// Accumulate signed score deltas across reconnects (entity PGS_SCORE resets on reconnect,
+	// and MatchResult_OnClientConnected resets rec.lastEntityScore accordingly).
+	int curScore = player.GetPlayerGameStat( PGS_SCORE )
+	rec.score = maxint( 0, rec.score + ( curScore - rec.lastEntityScore ) )
+	rec.lastEntityScore = curScore
+}
+
+void function MatchResult_TickActiveClock()
+{
+	float now = Time()
+	if ( file.lastClockTickTime <= 0.0 )
+	{
+		file.lastClockTickTime = now
+		return
+	}
+
+	float dt = now - file.lastClockTickTime
+	file.lastClockTickTime = now
+	if ( dt <= 0.0 || dt > 5.0 )
+		return
+
+	if ( !MatchResult_IsActiveGameplayState() )
+		return
+
+	// duration_seconds and every player's time_played_seconds share this exact same active gameplay clock.
+	file.activeDurationSeconds += dt
+
+	foreach ( entity player in GetPlayerArray() )
+	{
+		if ( !MatchResult_IsPlayingParticipant( player ) )
+			continue
+
+		MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( player )
+		if ( maybeRec == null )
+			continue
+
+		MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+		rec.activePlaySeconds += dt
+		rec.connected = true
+		MatchResult_SyncScoreAndTeam( player, rec )
+	}
+}
+
+void function MatchResult_ClockThread()
+{
+	file.clockThreadRunning = true
+	file.lastClockTickTime = Time()
+
+	while ( !file.matchFrozen && !file.matchEnded )
+	{
+		wait 0.5
+		MatchResult_TickActiveClock()
+		MatchResult_SyncMatchClock()
+	}
+
+	file.clockThreadRunning = false
+}
+
+void function MatchResult_OnActiveGameplayEnter()
+{
+	if ( file.matchFrozen || file.matchEnded )
+		return
+
+	MatchResult_SyncTwoTeamMode()
+	MatchResult_SyncMatchClock()
+	CombatLog_OnMatchActive()
+	file.lastClockTickTime = Time()
+	if ( !file.clockThreadRunning )
+		thread MatchResult_ClockThread()
+}
+
+void function MatchResult_OnClientConnected( entity player )
+{
+	if ( !MatchResult_IsHumanPlayer( player ) )
+		return
+
+	MatchResult_SyncTwoTeamMode()
+
+	MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( player )
+	if ( maybeRec == null )
+		return
+
+	MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+	int team = player.GetTeam()
+	if ( team != TEAM_UNASSIGNED && team != TEAM_BOTH )
+		rec.team = team
+	MatchResult_SyncPlayerTeamToMaster( player )
+	rec.lastEntityScore = player.GetPlayerGameStat( PGS_SCORE )
+	rec.connected = true
+	if ( !file.matchFrozen )
+		rec.leftEarly = false
+}
+
+void function MatchResult_OnClientDisconnected( entity player )
+{
+	if ( IsValid( player ) )
+	{
+		// Detach any player parented to the disconnecting player (e.g. mid-execution synced melee or rodeo)
+		// before the engine destroys this player entity and hits FatalError ("Tried to remove entity ... while a player was attached").
+		foreach ( entity other in GetPlayerArray() )
+		{
+			if ( IsValid( other ) && other != player && other.GetParent() == player )
+				other.ClearParent()
+		}
+		if ( player.GetParent() != null )
+			player.ClearParent()
+	}
+
+	if ( !MatchResult_IsHumanPlayer( player ) )
+		return
+
+	MatchResult_TickActiveClock()
+
+	MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( player )
+	if ( maybeRec == null )
+		return
+
+	MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+	MatchResult_SyncScoreAndTeam( player, rec )
+	if ( rec.uid in file.lastSyncedPlayerTeam )
+		delete file.lastSyncedPlayerTeam[ rec.uid ]
+	NSClearMatchmakingPlayerTeam( rec.uid )
+	rec.connected = false
+
+	if ( !file.matchFrozen && !file.matchEnded )
+		rec.leftEarly = true
+}
+
+void function Matchmaker_OnEntityDamaged( entity victim, var damageInfo, float shieldDamage = 0.0 )
+{
+	if ( !MatchResult_IsActiveGameplayState() )
+		return
+
+	if ( !IsValid( victim ) )
+		return
+
+	int customDmgType = DamageInfo_GetCustomDamageType( damageInfo )
+	if ( customDmgType & DF_DOOMED_HEALTH_LOSS )
+		return
+
+	// Ignore synthetic eject self-destruct explosion damage applied to the empty Titan shell.
+	if ( victim.IsTitan() && victim.IsNPC() && ( customDmgType & damageTypes.titanEjectExplosion ) )
+		return
+
+	float rawHullDmg = max( 0.0, DamageInfo_GetDamage( damageInfo ) )
+	float remainingHp = float( maxint( 0, victim.GetHealth() ) )
+	// Clamp hull damage to actual HP removed (no overkill), plus shield HP absorbed.
+	float actualDmg = min( rawHullDmg, remainingHp ) + max( 0.0, shieldDamage )
+	if ( actualDmg <= 0.0 )
+		return
+
+	entity attackerPlayer = MatchResult_ResolveHumanAttacker( DamageInfo_GetAttacker( damageInfo ) )
+
+	// Target classification: split strictly by TARGET (enemy human pilot on foot vs enemy human player Titan).
+	bool victimIsHumanPilot = MatchResult_IsHumanPlayer( victim ) && !victim.IsTitan()
+	entity victimTitanOwner = victim.IsTitan() ? MatchResult_ResolvePlayerTitanOwner( victim ) : null
+	bool victimIsPlayerTitan = MatchResult_IsHumanPlayer( victimTitanOwner )
+
+	// Track damage dealt only for human enemy players (exclude NPCs, friendlies, self-damage).
+	if ( MatchResult_IsHumanPlayer( attackerPlayer ) )
+	{
+		entity targetOwner = victimIsHumanPilot ? victim : victimTitanOwner
+		if ( MatchResult_IsHumanPlayer( targetOwner ) && attackerPlayer != targetOwner && attackerPlayer.GetTeam() != targetOwner.GetTeam() )
+		{
+			MatchResultPlayerRecord ornull maybeAttackerRec = MatchResult_GetOrCreateRecord( attackerPlayer )
+			if ( maybeAttackerRec != null )
+			{
+				MatchResultPlayerRecord attackerRec = expect MatchResultPlayerRecord( maybeAttackerRec )
+				attackerRec.damageDealt += actualDmg
+				if ( victimIsPlayerTitan )
+					attackerRec.titanDamage += actualDmg
+				else if ( victimIsHumanPilot )
+					attackerRec.pilotDamage += actualDmg
+
+				if ( customDmgType & DF_HEADSHOT )
+					attackerRec.headshots++
+			}
+		}
+	}
+
+	// Track damage taken by human players (excluding self-damage and friendly fire).
+	entity damagedOwner = victimIsHumanPilot ? victim : victimTitanOwner
+	if ( MatchResult_IsHumanPlayer( damagedOwner ) )
+	{
+		bool isSelfOrFriendly = MatchResult_IsHumanPlayer( attackerPlayer ) &&
+			( attackerPlayer == damagedOwner || attackerPlayer.GetTeam() == damagedOwner.GetTeam() )
+		if ( !isSelfOrFriendly )
+		{
+			MatchResultPlayerRecord ornull maybeVictimRec = MatchResult_GetOrCreateRecord( damagedOwner )
+			if ( maybeVictimRec != null )
+			{
+				MatchResultPlayerRecord victimRec = expect MatchResultPlayerRecord( maybeVictimRec )
+				victimRec.damageTaken += actualDmg
+			}
+		}
+	}
+}
+
+void function MatchResult_AwardTargetAssists( entity historyEnt, entity victimOwner, entity killerPlayer, bool isTitanTarget )
+{
+	if ( !IsValid( historyEnt ) || !MatchResult_IsHumanPlayer( victimOwner ) )
+		return
+
+	string victimUid = victimOwner.GetUID()
+	string killerUid = MatchResult_IsHumanPlayer( killerPlayer ) ? killerPlayer.GetUID() : ""
+	int victimTeam = victimOwner.GetTeam()
+
+	table<string, bool> awardedUids = {}
+
+	foreach ( DamageHistoryStruct hit in historyEnt.e.recentDamageHistory )
+	{
+		entity assister = MatchResult_ResolveHumanAttacker( hit.attacker )
+		if ( !MatchResult_IsHumanPlayer( assister ) )
+			continue
+		if ( assister == victimOwner || assister.GetTeam() == victimTeam )
+			continue
+
+		string assisterUid = assister.GetUID()
+		if ( assisterUid == "" || assisterUid == victimUid || assisterUid == killerUid )
+			continue
+		if ( assisterUid in awardedUids )
+			continue
+
+		awardedUids[ assisterUid ] <- true
+		MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( assister )
+		if ( maybeRec == null )
+			continue
+
+		MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+		rec.assists++
+		if ( isTitanTarget )
+			rec.titanAssists++
+		else
+			rec.pilotAssists++
+	}
+}
+
+void function MatchResult_OnPlayerKilled( entity victim, entity attacker, var damageInfo )
+{
+	if ( !MatchResult_IsActiveGameplayState() )
+		return
+	if ( !MatchResult_IsHumanPlayer( victim ) )
+		return
+
+	int customDmgType = DamageInfo_GetCustomDamageType( damageInfo )
+	entity attackerPlayer = MatchResult_ResolveHumanAttacker( attacker )
+
+	if ( victim.IsTitan() )
+	{
+		// Piloted Titan destroyed (player died inside Titan; never triggered by eject, which destroys the npc_titan shell instead).
+		MatchResultPlayerRecord ornull maybeVictimRec = MatchResult_GetOrCreateRecord( victim )
+		if ( maybeVictimRec != null )
+		{
+			MatchResultPlayerRecord victimRec = expect MatchResultPlayerRecord( maybeVictimRec )
+			victimRec.titanDeaths++
+			victimRec.deaths++
+		}
+
+		if ( MatchResult_IsHumanPlayer( attackerPlayer ) && attackerPlayer != victim && attackerPlayer.GetTeam() != victim.GetTeam() )
+		{
+			MatchResultPlayerRecord ornull maybeAttackerRec = MatchResult_GetOrCreateRecord( attackerPlayer )
+			if ( maybeAttackerRec != null )
+			{
+				MatchResultPlayerRecord attackerRec = expect MatchResultPlayerRecord( maybeAttackerRec )
+				attackerRec.titanKills++
+				attackerRec.kills++
+			}
+		}
+
+		entity soul = victim.GetTitanSoul()
+		MatchResult_AwardTargetAssists( IsValid( soul ) ? soul : victim, victim, attackerPlayer, true )
+		return
+	}
+
+	// Guard against ever counting an eject as a pilot death.
+	if ( victim == attackerPlayer && ( customDmgType & damageTypes.titanEjectExplosion ) )
+		return
+
+	// Enemy human pilot on foot killed.
+	MatchResultPlayerRecord ornull maybeVictimRec = MatchResult_GetOrCreateRecord( victim )
+	if ( maybeVictimRec != null )
+	{
+		MatchResultPlayerRecord victimRec = expect MatchResultPlayerRecord( maybeVictimRec )
+		victimRec.pilotDeaths++
+		victimRec.deaths++
+	}
+
+	if ( MatchResult_IsHumanPlayer( attackerPlayer ) && attackerPlayer != victim && attackerPlayer.GetTeam() != victim.GetTeam() )
+	{
+		MatchResultPlayerRecord ornull maybeAttackerRec = MatchResult_GetOrCreateRecord( attackerPlayer )
+		if ( maybeAttackerRec != null )
+		{
+			MatchResultPlayerRecord attackerRec = expect MatchResultPlayerRecord( maybeAttackerRec )
+			attackerRec.pilotKills++
+			attackerRec.kills++
+		}
+	}
+
+	MatchResult_AwardTargetAssists( victim, victim, attackerPlayer, false )
+}
+
+void function MatchResult_OnNPCKilled( entity victim, entity attacker, var damageInfo )
+{
+	if ( !MatchResult_IsActiveGameplayState() )
+		return
+	if ( !IsValid( victim ) )
+		return
+
+	entity attackerPlayer = MatchResult_ResolveHumanAttacker( attacker )
+
+	if ( victim.IsTitan() )
+	{
+		// Auto-Titan or ejecting Titan shell owned by a human player.
+		entity owner = MatchResult_ResolvePlayerTitanOwner( victim )
+		if ( !MatchResult_IsHumanPlayer( owner ) )
+			return
+
+		MatchResultPlayerRecord ornull maybeOwnerRec = MatchResult_GetOrCreateRecord( owner )
+		if ( maybeOwnerRec != null )
+		{
+			MatchResultPlayerRecord ownerRec = expect MatchResultPlayerRecord( maybeOwnerRec )
+			ownerRec.titanDeaths++
+		}
+
+		if ( MatchResult_IsHumanPlayer( attackerPlayer ) && attackerPlayer != owner && attackerPlayer.GetTeam() != owner.GetTeam() )
+		{
+			MatchResultPlayerRecord ornull maybeAttackerRec = MatchResult_GetOrCreateRecord( attackerPlayer )
+			if ( maybeAttackerRec != null )
+			{
+				MatchResultPlayerRecord attackerRec = expect MatchResultPlayerRecord( maybeAttackerRec )
+				attackerRec.titanKills++
+				attackerRec.kills++
+			}
+		}
+
+		entity soul = victim.GetTitanSoul()
+		MatchResult_AwardTargetAssists( IsValid( soul ) ? soul : victim, owner, attackerPlayer, true )
+		return
+	}
+
+	// Non-Titan NPC kill (e.g. Attrition grunts, spectres, stalkers, reapers; exclude Marvins).
+	if ( !IsMarvin( victim ) && MatchResult_IsHumanPlayer( attackerPlayer ) && attackerPlayer.GetTeam() != victim.GetTeam() )
+	{
+		MatchResultPlayerRecord ornull maybeAttackerRec = MatchResult_GetOrCreateRecord( attackerPlayer )
+		if ( maybeAttackerRec != null )
+		{
+			MatchResultPlayerRecord attackerRec = expect MatchResultPlayerRecord( maybeAttackerRec )
+			attackerRec.npcKills++
+		}
+	}
+}
+
+void function Matchmaker_OnFlagCaptured( entity player )
+{
+	if ( !MatchResult_IsActiveGameplayState() )
+		return
+	MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( player )
+	if ( maybeRec == null )
+		return
+	MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+	rec.flagsCaptured++
+}
+
+void function Matchmaker_OnFlagReturned( entity player )
+{
+	if ( !MatchResult_IsActiveGameplayState() )
+		return
+	MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( player )
+	if ( maybeRec == null )
+		return
+	MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+	rec.flagsReturned++
+}
+
+void function Matchmaker_OnPointCaptured( entity player )
+{
+	if ( !MatchResult_IsActiveGameplayState() )
+		return
+	MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( player )
+	if ( maybeRec == null )
+		return
+	MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+	rec.pointsCaptured++
+}
+
+void function Matchmaker_AddDefenseTime( entity player, float deltaSeconds )
+{
+	if ( !MatchResult_IsActiveGameplayState() || deltaSeconds <= 0.0 || deltaSeconds > 5.0 )
+		return
+	MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( player )
+	if ( maybeRec == null )
+		return
+	MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+	rec.cpDefenseSeconds += deltaSeconds
+}
+
+float function MatchResult_GetActiveDurationSeconds()
+{
+	MatchResult_TickActiveClock()
+	return max( 0.0, file.activeDurationSeconds )
+}
+
+table ornull function MatchResult_GetPlayerStatsSnapshot( string uid )
+{
+	if ( uid == "" || !( uid in file.playerRecords ) )
+		return null
+
+	MatchResult_TickActiveClock()
+	MatchResultPlayerRecord rec = file.playerRecords[ uid ]
+	table snap = {}
+	snap.team <- rec.team
+	snap.activePlaySeconds <- max( 0.0, rec.activePlaySeconds )
+	snap.pilotKills <- rec.pilotKills
+	snap.pilotDeaths <- rec.pilotDeaths
+	snap.pilotAssists <- rec.pilotAssists
+	snap.titanKills <- rec.titanKills
+	snap.titanDeaths <- rec.titanDeaths
+	snap.titanAssists <- rec.titanAssists
+	snap.npcKills <- rec.npcKills
+	snap.pilotDamage <- max( 0.0, rec.pilotDamage )
+	snap.titanDamage <- max( 0.0, rec.titanDamage )
+	snap.headshots <- rec.headshots
+	snap.flagsCaptured <- rec.flagsCaptured
+	snap.flagsReturned <- rec.flagsReturned
+	snap.pointsCaptured <- rec.pointsCaptured
+	snap.cpDefenseSeconds <- max( 0.0, rec.cpDefenseSeconds )
+	return snap
+}
+
+// Returns the Elo v1 profile ("pilot", "titan", "mixed", "ctf", "cp") for an allocated game mode, or "" if unrated.
+string function MatchResult_GetEloProfileForMode( string mode )
+{
+	switch ( mode )
+	{
+		case "ps":
+		case "coliseum":
+			return "pilot"
+		case "ttdm":
+		case "lts":
+			return "titan"
+		case "tdm":
+		case "ffa":
+		case "aitdm":
+		case "aittdm":
+			return "mixed"
+		case "ctf":
+			return "ctf"
+		case "cp":
+			return "cp"
+	}
+	return ""
+}
+
+void function MatchResult_FreezeGameplayStats()
+{
+	if ( file.matchFrozen )
+		return
+
+	MatchResult_TickActiveClock()
+	file.matchFrozen = true
+
+	foreach ( entity player in GetPlayerArray() )
+	{
+		if ( !MatchResult_IsHumanPlayer( player ) )
+			continue
+
+		MatchResultPlayerRecord ornull maybeRec = MatchResult_GetOrCreateRecord( player )
+		if ( maybeRec == null )
+			continue
+
+		MatchResultPlayerRecord rec = expect MatchResultPlayerRecord( maybeRec )
+		MatchResult_SyncScoreAndTeam( player, rec )
+		rec.connected = false
+		rec.leftEarly = false
+	}
+}
+
+void function MatchResult_OnWinnerDetermined()
+{
+	if ( !IsRoundBased() )
+	{
+		MatchResult_FreezeGameplayStats()
+		return
+	}
+
+	int roundScoreLimit = GameMode_GetRoundScoreLimit( GAMETYPE )
+	if ( roundScoreLimit <= 0 )
+		return
+
+	int winningTeam = GetWinningTeam()
+	int highestScore = 0
+	if ( winningTeam != TEAM_UNASSIGNED )
+		highestScore = maxint( GameRules_GetTeamScore( winningTeam ), GameRules_GetTeamScore2( winningTeam ) )
+	else
+		highestScore = maxint(
+			maxint( GameRules_GetTeamScore( TEAM_IMC ), GameRules_GetTeamScore2( TEAM_IMC ) ),
+			maxint( GameRules_GetTeamScore( TEAM_MILITIA ), GameRules_GetTeamScore2( TEAM_MILITIA ) )
+		)
+
+	if ( highestScore >= roundScoreLimit )
+		MatchResult_FreezeGameplayStats()
+}
+
+void function MatchResult_OnGameplayEnded()
+{
+	// Epilogue started: actual match gameplay has ended and the winner is locked in.
+	MatchResult_FreezeGameplayStats()
+}
+
+void function MatchResult_PublishPostmatchRosterSnapshot()
+{
+#if MP
+	array<entity> players = GetPlayerArray()
+	array<int> scoreTypes = GameMode_GetScoreboardColumnScoreTypes( GAMETYPE )
+	int scoreCount = minint( scoreTypes.len(), 4 )
+	int persistenceArrayCount = PersistenceGetArrayCount( "postGameData.players" )
+	int count = minint( players.len(), persistenceArrayCount )
+
+	foreach ( entity recipient in players )
+	{
+		if ( !IsValid( recipient ) || recipient.IsBot() )
+			continue
+
+		recipient.SetPersistentVar( "postGameData.myXuid", recipient.GetUID() )
+		for ( int i = 0; i < count; i++ )
+		{
+			entity rowPlayer = players[ i ]
+			if ( !IsValid( rowPlayer ) )
+				continue
+			recipient.SetPersistentVar( "postGameData.players[" + i + "].team", rowPlayer.GetTeam() )
+			recipient.SetPersistentVar( "postGameData.players[" + i + "].name", rowPlayer.GetPlayerName() )
+			recipient.SetPersistentVar( "postGameData.players[" + i + "].xuid", rowPlayer.GetUID() )
+			recipient.SetPersistentVar( "postGameData.players[" + i + "].callsignIconIndex", rowPlayer.GetPersistentVarAsInt( "activeCallsignIconIndex" ) )
+			for ( int j = 0; j < scoreCount; j++ )
+				recipient.SetPersistentVar( "postGameData.players[" + i + "].scores[" + j + "]", rowPlayer.GetPlayerGameStat( scoreTypes[ j ] ) )
+			for ( int j = scoreCount; j < 4; j++ )
+				recipient.SetPersistentVar( "postGameData.players[" + i + "].scores[" + j + "]", 0 )
+		}
+		for ( int i = count; i < persistenceArrayCount; i++ )
+		{
+			recipient.SetPersistentVar( "postGameData.players[" + i + "].team", 0 )
+			recipient.SetPersistentVar( "postGameData.players[" + i + "].name", "" )
+			recipient.SetPersistentVar( "postGameData.players[" + i + "].xuid", "" )
+			recipient.SetPersistentVar( "postGameData.players[" + i + "].callsignIconIndex", 0 )
+			for ( int j = 0; j < 4; j++ )
+				recipient.SetPersistentVar( "postGameData.players[" + i + "].scores[" + j + "]", 0 )
+		}
+	}
+#endif
+}
+
+void function MatchResult_OnPostmatchEnter()
+{
+	// Scoreboard just opened: freeze stats (if not already frozen by Epilogue), publish the
+	// authoritative player xuid/name roster to postGameData so client scoreboards can join
+	// Elo rows strictly by user_id immediately, and submit to Polaris2 before dismissal.
+	MatchResult_FreezeGameplayStats()
+	MatchResult_PublishPostmatchRosterSnapshot()
+	MatchResult_SubmitCurrentMatch()
+}
+
+void function MatchResult_SubmitCurrentMatch()
+{
+	if ( file.resultSubmitted )
+		return
+	if ( !NSIsMatchmakingServer() || IsPrivateMatch() )
+		return
+
+	MatchResult_FreezeGameplayStats()
+	file.resultSubmitted = true
+
+	int durationSeconds = int( floor( max( 0.0, file.activeDurationSeconds ) ) )
+
+	int winningTeam = 0
+	if ( !IsFFAGame() )
+	{
+		int rawWinner = GetWinningTeam()
+		if ( rawWinner == TEAM_IMC || rawWinner == TEAM_MILITIA )
+			winningTeam = rawWinner
+	}
+
+	string allocatedMode = NSGetAllocatedMatchMode()
+	if ( allocatedMode == "" )
+		allocatedMode = GAMETYPE
+	string eloProfile = ( durationSeconds > 0 ) ? MatchResult_GetEloProfileForMode( allocatedMode ) : ""
+
+	NSMatchResultBegin( durationSeconds, winningTeam )
+	NSMatchResultSetEloVersion( eloProfile != "" ? 1 : 0 )
+
+	if ( !IsFFAGame() )
+	{
+		int imcScore = IsRoundBased() ? GameRules_GetTeamScore2( TEAM_IMC ) : GameRules_GetTeamScore( TEAM_IMC )
+		int militiaScore = IsRoundBased() ? GameRules_GetTeamScore2( TEAM_MILITIA ) : GameRules_GetTeamScore( TEAM_MILITIA )
+		NSMatchResultAddTeamScore( TEAM_IMC, imcScore )
+		NSMatchResultAddTeamScore( TEAM_MILITIA, militiaScore )
+	}
+
+	foreach ( string uid, MatchResultPlayerRecord rec in file.playerRecords )
+	{
+		int timePlayedSeconds = int( floor( max( 0.0, rec.activePlaySeconds ) ) )
+		if ( durationSeconds > 0 && timePlayedSeconds > durationSeconds )
+			timePlayedSeconds = durationSeconds
+
+		NSMatchResultAddPlayer(
+			uid,
+			rec.team,
+			rec.score,
+			rec.kills,
+			rec.deaths,
+			rec.assists,
+			rec.pilotKills,
+			rec.titanKills,
+			rec.npcKills,
+			max( 0.0, rec.damageDealt ),
+			max( 0.0, rec.damageTaken ),
+			timePlayedSeconds,
+			rec.leftEarly
+		)
+
+		// Emit explicit zeros for every required extra key of the mode's Elo v1 profile (even below half-time).
+		bool needPilot = ( eloProfile == "pilot" || eloProfile == "mixed" || eloProfile == "ctf" || eloProfile == "cp" )
+		bool needTitan = ( eloProfile == "titan" || eloProfile == "mixed" || eloProfile == "ctf" || eloProfile == "cp" )
+
+		if ( needPilot )
+		{
+			NSMatchResultAddPlayerExtra( uid, "pilot_deaths", float( maxint( 0, rec.pilotDeaths ) ) )
+			NSMatchResultAddPlayerExtra( uid, "pilot_assists", float( maxint( 0, rec.pilotAssists ) ) )
+			NSMatchResultAddPlayerExtra( uid, "pilot_damage", max( 0.0, rec.pilotDamage ) )
+		}
+		if ( needTitan )
+		{
+			NSMatchResultAddPlayerExtra( uid, "titan_deaths", float( maxint( 0, rec.titanDeaths ) ) )
+			NSMatchResultAddPlayerExtra( uid, "titan_assists", float( maxint( 0, rec.titanAssists ) ) )
+			NSMatchResultAddPlayerExtra( uid, "titan_damage", max( 0.0, rec.titanDamage ) )
+		}
+		if ( eloProfile == "ctf" )
+		{
+			NSMatchResultAddPlayerExtra( uid, "flags_captured", float( maxint( 0, rec.flagsCaptured ) ) )
+			NSMatchResultAddPlayerExtra( uid, "flags_returned", float( maxint( 0, rec.flagsReturned ) ) )
+		}
+		if ( eloProfile == "cp" )
+		{
+			NSMatchResultAddPlayerExtra( uid, "points_captured", float( maxint( 0, rec.pointsCaptured ) ) )
+			NSMatchResultAddPlayerExtra( uid, "defense_seconds", float( int( floor( max( 0.0, rec.cpDefenseSeconds ) ) ) ) )
+		}
+		if ( rec.headshots > 0 )
+			NSMatchResultAddPlayerExtra( uid, "headshots", float( rec.headshots ) )
+	}
+
+	NSMatchResultSubmit()
+}
+
+void function OnGameMatchOver( MatchOverStruct matchStruct )
+{
+	file.matchEnded = true
+
+	// Report POST_MATCH state first, then ensure MatchResultReport was submitted (idempotent if already sent on Postmatch enter).
+	NSNotifyMatchmakingMatchOver()
+	MatchResult_SubmitCurrentMatch()
+
+	if ( ShouldSendClientsBackToLobby() )
+	{
+		thread FlushPersistenceAndSendClientsBackToLobby()
+
+		// Delay map change long enough for persistence writes and the return-to-lobby RPC.
+		float minDelay = MATCH_OVER_GRACE_PERIOD + MATCH_OVER_PERSISTENCE_MAX_WAIT
+		if ( matchStruct.mapChangeDelay < minDelay )
+			matchStruct.mapChangeDelay = minDelay
+	}
+
+	if ( ShouldQuitServerAfterMatch() )
+	{
+		matchStruct.shouldChangeMap = false // never change map cause we're gonna quit the server
+		thread QuitServerAfterAllPlayersLeave()
+	}
+}
+
+void function FlushPersistenceAndSendClientsBackToLobby()
+{
+	// Flush every non-local player's end-of-match persistence (stats, XP, credits, postGameData)
+	// with ownership release before telling clients to reauth for mp_lobby. Otherwise clients
+	// fetch stale pre-match pdata from the masterserver and miss both updated stats and PostGameMenu.
+	array<entity> playersToSend = []
+	foreach ( entity player in GetPlayerArray() )
+	{
+		if ( IsValid( player ) && !NSIsPlayerLocalPlayer( player ) )
+		{
+			NSEarlyWritePlayerPersistenceForLeave( player )
+			playersToSend.append( player )
+		}
+	}
+
+	float deadline = Time() + MATCH_OVER_PERSISTENCE_MAX_WAIT
+	while ( NSIsWritingPlayerPersistence() && Time() < deadline )
+		WaitFrame()
+
+	// Guarantee at least one server frame after PopulatePostgameData() so networked UI vars
+	// (showGameSummary) replicate before clients start transitioning back to mp_lobby.
+	WaitFrame()
+
+	foreach ( entity player in playersToSend )
+	{
+		if ( IsValid( player ) )
+		{
+			if ( player.GetParent() != null )
+				player.ClearParent()
+			Remote_CallFunction_NonReplay( player, "ServerCallback_ClientBackToLobby" )
+		}
+	}
 }
 
 void function QuitServerAfterAllPlayersLeave()
 {
-    while ( GetPlayerArray().len() != 0 )
-        WaitFrame()
+	float kickDeadline = Time() + MATCH_OVER_FORCE_KICK_WAIT
+	while ( GetPlayerArray().len() != 0 && Time() < kickDeadline )
+		WaitFrame()
 
-    ServerCommand( "quit" )
+	if ( GetPlayerArray().len() != 0 )
+	{
+		foreach ( entity player in GetPlayerArray() )
+		{
+			if ( IsValid( player ) && player.GetUID() != "" )
+				ServerCommand( "kickid " + player.GetUID() )
+		}
+		WaitFrame()
+	}
+
+	float deadline = Time() + MATCH_RESULT_ACK_MAX_WAIT
+	while ( ( NSMatchResultIsPending() || NSIsWritingPlayerPersistence() ) && Time() < deadline )
+		WaitFrame()
+
+	float demoDeadline = Time() + 45.0
+	while ( NSDemoUploadIsPending() && Time() < demoDeadline )
+		WaitFrame()
+
+	ServerCommand( "quit" )
 }
 #endif

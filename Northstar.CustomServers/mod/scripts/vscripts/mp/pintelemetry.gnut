@@ -50,7 +50,9 @@ void function PIN_AddToPlayerCountStat( entity player, string name )
 
 void function PIN_PlayerAbility( entity player, string name, string action, table args, float duration = 0 )
 {
-
+	#if SERVER && MP
+		CombatLog_OnAbilitySignal( player, name, action, duration )
+	#endif
 }
 
 void function PIN_PlayerAbilityReady( entity player, string action )

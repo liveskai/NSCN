@@ -113,16 +113,20 @@ void function OnSelectedWeaponChanged( entity selectedWeapon )
 		return
 	}
 
-	if ( GetLocalViewPlayer().PlayerMelee_IsAttackActive() )
+	entity viewPlayer = GetLocalViewPlayer()
+	if ( !IsValid( viewPlayer ) )
 		return
 
-	if ( GetLocalViewPlayer().IsUsingOffhandWeapon() )
+	if ( viewPlayer.PlayerMelee_IsAttackActive() )
+		return
+
+	if ( viewPlayer.IsUsingOffhandWeapon() )
 		return
 
 	asset primaryIcon = $""
 	asset secondaryIcon = $""
 	asset tertiaryIcon = $""
-	array<entity> mainWeapons = GetLocalViewPlayer().GetMainWeapons()
+	array<entity> mainWeapons = viewPlayer.GetMainWeapons()
 	#if MP
 		int activeIndex
 		foreach ( index, weapon in mainWeapons )
@@ -203,7 +207,8 @@ void function OnSelectedWeaponChanged( entity selectedWeapon )
 void function UpdatePrimaryWeaponHint()
 {
 	// Show/Hide the BT loudout switch button hint if single player
-	if ( IsSingleplayer() && GetLocalViewPlayer().IsTitan() && GetConVarInt( "hud_setting_showButtonHints" ) != 0 )
+	entity viewPlayer = GetLocalViewPlayer()
+	if ( IsSingleplayer() && IsValid( viewPlayer ) && viewPlayer.IsTitan() && GetConVarInt( "hud_setting_showButtonHints" ) != 0 )
 		RuiSetString( file.ammo_counter, "hintText", Localize( "#HUD_SP_BT_LOADOUT_SWAP" ) )
 	else
 		RuiSetString( file.ammo_counter, "hintText", "" )
@@ -246,12 +251,17 @@ void function OnLifeStateChanged( entity player, int oldLifeState, int newLifeSt
 void function OnKillReplayEnded()
 {
 	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
 
 	InitWeaponStatusRuis( player )
 }
 
 void function UpdateOffhandRuis( entity player )
 {
+	if ( !IsValid( player ) )
+		return
+
 	UpdateOffhandRuiVisibility( file.ability_left_hud, "%offhand1%" )
 
 	if ( CheckCenterSlotOccupied(player) )
@@ -279,6 +289,11 @@ void function UpdateOffhandRuis( entity player )
 
 void function InitWeaponStatusRuis( entity player )
 {
+	if ( !IsValid( player ) )
+		return
+
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.Signal( "EndTrackOffhandWeaponSlot" )
 	player.Signal( "EndTrackOffhandWeaponSlot" )
 
 	UpdateOffhandRuis( player )
@@ -343,8 +358,14 @@ void function UpdateForChangedCenter( entity player )
 
 void function TrackCenterSlot( entity player )
 {
+	if ( !IsValid( player ) )
+		return
+
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.EndSignal( "EndTrackOffhandWeaponSlot" )
 	player.EndSignal( "EndTrackOffhandWeaponSlot" )
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 
 	entity lastWeapon = null
 	while ( IsAlive( player ) )
@@ -362,8 +383,14 @@ void function TrackCenterSlot( entity player )
 
 void function TrackHoldToSwapSlot( entity player, var rui )
 {
+	if ( !IsValid( player ) )
+		return
+
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.EndSignal( "EndTrackOffhandWeaponSlot" )
 	player.EndSignal( "EndTrackOffhandWeaponSlot" )
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 
 	OnThreadEnd(
 		function() : ( rui )
@@ -429,13 +456,19 @@ void function TrackHoldToSwapSlot( entity player, var rui )
 
 void function TrackOffhandWeaponSlot( entity player, var rui, int slot )
 {
+	if ( !IsValid( player ) )
+		return
+
 	if ( slot == OFFHAND_TITAN_CENTER || slot == OFFHAND_RIGHT )
 	{
 		player.EndSignal( "EndTrackCenterStuff" )
 	}
 
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.EndSignal( "EndTrackOffhandWeaponSlot" )
 	player.EndSignal( "EndTrackOffhandWeaponSlot" )
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 
 	OnThreadEnd(
 		function() : ( rui )
@@ -502,8 +535,14 @@ void function TrackOffhandWeaponSlot( entity player, var rui, int slot )
 
 void function TrackATWeaponSlot( entity player, var rui )
 {
+	if ( !IsValid( player ) )
+		return
+
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.EndSignal( "EndTrackOffhandWeaponSlot" )
 	player.EndSignal( "EndTrackOffhandWeaponSlot" )
 	player.EndSignal( "OnDeath" )
+	player.EndSignal( "OnDestroy" )
 
 	OnThreadEnd(
 		function() : ( rui )

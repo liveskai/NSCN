@@ -2031,9 +2031,10 @@ resource/ui/menus/mods_browse.menu
 		// List:
 		BtnServerDummmyTop {
 			ControlName RuiButton
+			labelText ""
 			visible 1
-			width 0
-			height 0
+			wide 0
+			tall 0
 		}
 		BtnServer1
 		{
@@ -2264,9 +2265,10 @@ resource/ui/menus/mods_browse.menu
 		}
 		BtnServerDummmyBottom {
 			ControlName RuiButton
+			labelText ""
 			visible 1
-			width 0
-			height 0
+			wide 0
+			tall 0
 		}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2606,8 +2608,9 @@ resource/ui/menus/mods_browse.menu
 	BtnDummyAfterFilterClear {
 		ControlName RuiButton
 		classname FilterPanelChild
-		width 0
-		height 0
+		labelText ""
+		wide 0
+		tall 0
 		visible 1
 	}
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

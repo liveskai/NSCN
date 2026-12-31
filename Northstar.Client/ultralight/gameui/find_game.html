@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Find Game</title>
+<link rel="stylesheet" href="find_game.css">
+</head>
+<body>
+<div id="app" class="off">
+  <div id="page">
+    <header><h1 id="title"></h1><nav id="tabs"></nav><span id="searching"></span></header>
+    <div id="hero">
+      <div id="art"></div>
+      <main>
+        <h2 id="name"></h2>
+        <div id="facts" class="facts"></div>
+        <p id="desc"></p>
+        <div id="variants"></div>
+        <div id="lock"></div>
+      </main>
+      <div id="members"></div>
+      <div id="tip" class="off"><b id="tipName"></b><div id="tipFacts" class="facts"></div><p id="tipText"></p><div id="tipLock"></div></div>
+    </div>
+    <div id="band"><div id="cards"></div></div>
+    <footer>
+      <button id="back" class="plain" data-nav="back"></button>
+      <button id="all" class="plain" data-nav="all"></button>
+      <b id="queueTitle"></b><div id="chips"></div>
+      <button id="go" data-nav="go"><b id="goText"></b><i id="goSub"></i><svg class="tri" viewBox="0 0 10 10"><path fill="currentColor" d="M10 0v10H0z"/></svg></button>
+    </footer>
+    <div id="hints"></div>
+  </div>
+</div>
+<script src="find_game.js"></script>
+</body>
+</html>

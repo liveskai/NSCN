@@ -1,0 +1,92 @@
+global function ClEloScoreboard_Init
+global function ClEloScoreboard_OnPostmatchEnter
+
+struct
+{
+	bool monitorRunning = false
+	bool rosterPrefetchRunning = false
+} file
+
+void function ClEloScoreboard_Init()
+{
+	RegisterSignal( "ClEloScoreboard_Stop" )
+	RegisterSignal( "ClEloScoreboard_RosterStop" )
+	AddCallback_OnClientScriptInit( ClEloScoreboard_OnClientScriptInit )
+}
+
+void function ClEloScoreboard_OnClientScriptInit( entity player )
+{
+	if ( IsLobby() )
+		return
+
+	if ( !NSIsInMatchmadeMatch() || !NSIsRatedGameMode( GAMETYPE ) )
+		return
+
+	if ( !file.rosterPrefetchRunning )
+		thread ClEloScoreboard_RosterPrefetchThread()
+}
+
+void function ClEloScoreboard_RosterPrefetchThread()
+{
+	file.rosterPrefetchRunning = true
+	OnThreadEnd(
+		function() : ()
+		{
+			file.rosterPrefetchRunning = false
+		}
+	)
+
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.EndSignal( "ClEloScoreboard_RosterStop" )
+
+	// Lightweight background prefetch during official matchmade rated matches so current
+	// Elo ratings are already cached before the player opens the in-match TAB scoreboard.
+	while ( !IsLobby() && NSIsInMatchmadeMatch() && NSIsRatedGameMode( GAMETYPE ) )
+	{
+		if ( GetGameState() < eGameState.Postmatch )
+		{
+			foreach ( entity player in GetPlayerArray() )
+			{
+				if ( !IsValid( player ) )
+					continue
+
+				string uid = NSGetPlayerUidByEntIndex( player.GetEntIndex() )
+				if ( uid != "" )
+					NSMatchRosterEloEnsure( GAMETYPE, uid )
+			}
+		}
+		wait 2.0
+	}
+}
+
+void function ClEloScoreboard_OnPostmatchEnter()
+{
+	if ( NSGetActiveMatchId() == "" )
+		return
+
+	if ( !file.monitorRunning )
+		thread ClEloScoreboard_MonitorThread()
+}
+
+void function ClEloScoreboard_MonitorThread()
+{
+	file.monitorRunning = true
+	OnThreadEnd(
+		function() : ()
+		{
+			file.monitorRunning = false
+		}
+	)
+
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.EndSignal( "ClEloScoreboard_Stop" )
+
+	// Eagerly poll GetMatchElo with C++ bounded backoff during Postmatch so the rating
+	// snapshot is already cached by the time PostGameMenu's ScoreboardPanel opens in mp_lobby.
+	// Never blocks returning to the lobby.
+	while ( GetGameState() == eGameState.Postmatch && NSGetActiveMatchId() != "" )
+	{
+		NSMatchEloPollIfNeeded()
+		wait 0.25
+	}
+}

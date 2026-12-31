@@ -200,7 +200,8 @@ function TitanSegmentedHealth_OnDamage_Thread( entity soul, damageInfo )
 	WaitEndFrame()
 
 	titan = soul.GetTitan()
-	Assert( IsValid( titan ) )
+	if ( !IsValid( titan ) )
+		return
 
 	if ( soul.soul.lastSegmentLossTime >= Time() )
 		return
@@ -476,7 +477,7 @@ void function OnTitanDoomed( entity titan, var damageInfo )
 	if ( TitanDamageRewardsTitanCoreTime() && (titan != attacker) )
 	{
 		AddCreditToTitanCoreBuilderForDoomEntered( titan )
-		if ( attacker.IsTitan() )
+		if ( IsValid( attacker ) && attacker.IsTitan() )
 			AddCreditToTitanCoreBuilderForDoomInflicted( attacker )
 	}
 

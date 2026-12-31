@@ -58,6 +58,9 @@ void function ShowColiseumIntroScreenThreaded()
 
 	foreach ( entity player in GetPlayerArray() )
 	{
+		if ( !IsIMCOrMilitiaTeam( player.GetTeam() ) )
+			continue
+
 		array<entity> otherTeam = GetPlayerArrayOfTeam( GetOtherTeam( player.GetTeam() ) )
 		
 		int winstreak = 0
@@ -154,9 +157,12 @@ void function RunColiseumOutro()
 	}
 
 	entity outroAnimPoint = GetEnt( "intermission" )
-	array<entity> winningPlayers = GetPlayerArrayOfTeam( GetWinningTeam() )
+	int winningTeam = GetWinningTeam()
+	array<entity> winningPlayers = []
+	if ( IsIMCOrMilitiaTeam( winningTeam ) )
+		winningPlayers = GetPlayerArrayOfTeam( winningTeam )
 	
-	if ( GetPlayerArray().len() > 0 && IsValid( outroAnimPoint ) && GetWinningTeam() != -1 && winningPlayers.len() != 0 ) // this will fail if we don't have players or a spot to do it
+	if ( GetPlayerArray().len() > 0 && IsValid( outroAnimPoint ) && IsIMCOrMilitiaTeam( winningTeam ) && winningPlayers.len() != 0 ) // this will fail if we don't have players or a spot to do it
 		thread RunColiseumOutroThreaded( outroAnimPoint.GetOrigin(), winningPlayers[ 0 ] )
 	else
 		SetGameState( eGameState.Postmatch )
@@ -171,8 +177,13 @@ void function RunColiseumOutroThreaded( vector point, entity winningPlayer )
 	
 	winningPlayer.EndSignal( "OnDestroy" )
 
+	int winningTeam = GetWinningTeam()
+	if ( !IsIMCOrMilitiaTeam( winningTeam ) )
+		return
+
 	// pick winner and loser anims
-	int numLost = GameRules_GetTeamScore( GetOtherTeam( GetWinningTeam() ) )
+	int numLost = GameRules_GetTeamScore( GetOtherTeam( winningTeam ) )
+	numLost = maxint( 0, minint( numLost, OUTROANIMS_WINNER.len() - 1 ) )
 	int animIndex = RandomInt( OUTROANIMS_WINNER[ numLost ].len() )
 	string winnerAnim = OUTROANIMS_WINNER[ numLost ][ animIndex ]
 	string loserAnim = OUTROANIMS_LOSER[ numLost ][ animIndex ]

@@ -87,7 +87,11 @@ function FireTripleThreat( entity weapon, WeaponPrimaryAttackParams attackParams
 	bool hasRollingRoundsMod = weapon.HasMod( "rolling_rounds" )
 
 	if ( weaponOwner.IsNPC() )
-		bossPlayer = weaponOwner.GetTitanSoul().GetBossPlayer()
+	{
+		entity soul = weaponOwner.GetTitanSoul()
+		if ( IsValid( soul ) )
+			bossPlayer = soul.GetBossPlayer()
+	}
 
 	bool inADS = weapon.IsWeaponInAds()
 	vector attackAngles = VectorToAngles( attackParams.dir )

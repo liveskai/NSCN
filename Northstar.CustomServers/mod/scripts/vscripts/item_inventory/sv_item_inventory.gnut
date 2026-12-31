@@ -38,6 +38,12 @@ void function PrematchClearInventory() // vanilla behavior
 
 void function Sv_ItemInventory_OnPlayerGetsNewPilotLoadout( entity player, PilotLoadoutDef newPilotLoadout )
 {
+	if ( !IsValid( player ) )
+		return
+
+	if ( !( player in file.playerInventoryStacks ) )
+		file.playerInventoryStacks[ player ] <- []
+
 	array<InventoryItem> playerInventoryStack = file.playerInventoryStacks[ player ]
 
 	if (playerInventoryStack.len() > 0) {
@@ -50,11 +56,17 @@ void function Sv_ItemInventory_OnPlayerGetsNewPilotLoadout( entity player, Pilot
 
 int function SvPlayerInventory_ItemCount( entity player )
 {
+	if ( !( player in file.playerInventoryStacks ) )
+		return 0
+
 	return file.playerInventoryStacks[ player ].len()
 }
 
 int function PlayerInventory_CountTurrets( entity player )
 {
+	if ( !( player in file.playerInventoryStacks ) )
+		return 0
+
 	int turretCount = 0
 
 	foreach ( inventoryItem in file.playerInventoryStacks[ player ] )
@@ -66,6 +78,9 @@ int function PlayerInventory_CountTurrets( entity player )
 
 int function PlayerInventory_CountBurnRef( entity player, string burnRef )
 {
+	if ( !( player in file.playerInventoryStacks ) )
+		return 0
+
 	int count = 0
 
 	foreach ( inventoryItem in file.playerInventoryStacks[ player ] )
@@ -116,6 +131,12 @@ void function PlayerInventory_GiveInventoryItem( entity player, InventoryItem in
 
 void function PlayerInventory_PushInventoryItem( entity player, InventoryItem inventoryItem )
 {
+	if ( !IsValid( player ) )
+		return
+
+	if ( !( player in file.playerInventoryStacks ) )
+		file.playerInventoryStacks[ player ] <- []
+
 	file.playerInventoryStacks[ player ].append(inventoryItem)
 	player.SetPlayerNetInt( "itemInventoryCount", file.playerInventoryStacks[ player ].len() )
 
@@ -134,6 +155,9 @@ void function PlayerInventory_PushInventoryItemByBurnRef( entity player, string 
 
 void function PlayerInventory_PopInventoryItem( entity player )
 {
+	if ( !IsValid( player ) || !( player in file.playerInventoryStacks ) )
+		return
+
 	array<InventoryItem> playerInventoryStack = file.playerInventoryStacks[ player ]
 
 	if (playerInventoryStack.len() > 0) {
@@ -153,7 +177,16 @@ void function PlayerInventory_PopInventoryItem( entity player )
 
 void function PlayerInventory_TakeAllInventoryItems( entity player )
 {
-	file.playerInventoryStacks[ player ].clear()
+	if ( !IsValid( player ) )
+		return
+
+	player.EndSignal( "OnDestroy" )
+
+	if ( player in file.playerInventoryStacks )
+		file.playerInventoryStacks[ player ].clear()
+	else
+		file.playerInventoryStacks[ player ] <- []
+
 	waitthread PlayerInventory_TakeInventoryItem( player )
 	player.SetPlayerNetInt( "itemInventoryCount", 0 )
 	return

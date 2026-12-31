@@ -44,7 +44,15 @@ bool function ClientCommandCallback_SetAnnouncementVersionSeen( entity player, a
 	if ( args.len() < 1 )
 		return false
 	
-	int version = int( args[0] )
+	int version
+	try
+	{
+		version = int( args[0] )
+	}
+	catch ( ex )
+	{
+		return false
+	}
 
 	player.SetPersistentVar( "announcementVersionSeen", version )
 	return true

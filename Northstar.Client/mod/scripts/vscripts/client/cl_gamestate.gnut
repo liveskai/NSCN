@@ -254,7 +254,7 @@ void function ClGameStateThink_Prematch( entity player )
 	if ( !DEV_COUNTDOWNTIMER )
 		return
 
-	local timeRemaining = ceil( level.nv.gameStartTime - Time() )
+	local timeRemaining = ceil( GetGameStartTime() - Time() )
 
 	player.cv.prematchTimer.Show()
 	player.cv.prematchTimerGlow.Show()
@@ -437,22 +437,30 @@ void function ThirtySecondWarning()
 		PlayConversationToLocalClient( conversation )
 
 	int lastSecond = -1
-	while ( Time() < level.nv.gameEndTime && GetGameState() == eGameState.Playing )
+	while ( GetGameState() == eGameState.Playing )
 	{
-		int second = int( floor( level.nv.gameEndTime - Time() ) )
+		local endTime = IsRoundBased() ? level.nv.roundEndTime : level.nv.gameEndTime
+		if ( !endTime || Time() >= endTime )
+			break
+
+		int second = int( floor( endTime - Time() ) )
 		if ( lastSecond == -1 )
 		{
 			lastSecond = second
 		}
 		else if ( second != lastSecond && second < 30 )
 		{
-			if ( second > 5 )
+			entity player = GetLocalClientPlayer()
+			if ( IsValid( player ) )
 			{
-				EmitSoundOnEntity( GetLocalClientPlayer(), "HUD_match_start_timer_tick_1P" )
-			}
-			else if ( second >= 0 )
-			{
-				EmitSoundOnEntity( GetLocalClientPlayer(), "HUD_match_start_timer_5_seconds_1P" )
+				if ( second > 5 )
+				{
+					EmitSoundOnEntity( player, "HUD_match_start_timer_tick_1P" )
+				}
+				else if ( second >= 0 )
+				{
+					EmitSoundOnEntity( player, "HUD_match_start_timer_5_seconds_1P" )
+				}
 			}
 		}
 
@@ -461,7 +469,9 @@ void function ThirtySecondWarning()
 		WaitFrame()
 	}
 
-	EmitSoundOnEntity( GetLocalClientPlayer(), "HUD_match_start_timer_0_seconds_1P" )
+	entity player = GetLocalClientPlayer()
+	if ( IsValid( player ) )
+		EmitSoundOnEntity( player, "HUD_match_start_timer_0_seconds_1P" )
 
 }
 
@@ -658,6 +668,11 @@ void function ClGameState_Changed()
 			//player.cv.waitingForPlayersLine.HideOverTime( 0.25 )
 			//player.cv.waitingForPlayersTimer.HideOverTime( 0.25 )
 
+			if ( file.letterBoxRui != null )
+			{
+				RuiDestroyIfAlive( file.letterBoxRui )
+				file.letterBoxRui = null
+			}
 			file.letterBoxRui = RuiCreate( $"ui/letter_box.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, 0 )
 
 			//player.cv.prematchTimer.SetAlpha( 255 )
@@ -767,6 +782,9 @@ void function ClGameState_Changed()
 
 		case eGameState.Postmatch:
 			ShowScoreboard()
+			#if MP
+				ClEloScoreboard_OnPostmatchEnter()
+			#endif
 			//wait for scoreboard to be up
 			delaythread( 1.5 ) ServerCallback_ResetMapSettings()
 			break
@@ -1013,6 +1031,9 @@ void function PlayRoundWonConversationWithAnnouncementDelay( conversationDelay )
 		return
 
 	entity player = GetLocalClientPlayer()
+	if ( !IsValid( player ) )
+		return
+
 	if ( player.GetTeam() == level.nv.winningTeam )
 		PlayConversationToLocalClient( "RoundWonAnnouncement" )
 	else if ( level.nv.winningTeam != TEAM_UNASSIGNED )
@@ -1025,6 +1046,8 @@ void function UpdateScoreboardBadRepPresentMessage()
 		return
 
 	entity player = GetLocalClientPlayer()
+	if ( !IsValid( player ) )
+		return
 
 	if ( level.nv.badRepPresent )
 		player.cv.scoreboardBadRepPresentMessage.Show()
@@ -1053,7 +1076,10 @@ void function DisplayPostMatchTop3()
 
 	if ( players.len() >= 1 )
 	{
-		int localTeam = GetLocalClientPlayer().GetTeam()
+		entity localPlayer = GetLocalClientPlayer()
+		if ( !IsValid( localPlayer ) )
+			return
+		int localTeam = localPlayer.GetTeam()
 		#if PC_PROG
 		var rui = RuiCreate( $"ui/scoreboard_postmatch_top3_pc.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, 1001 )
 		UpdateChatHudLocationForTop3()
@@ -1113,11 +1139,18 @@ void function DisplayPostMatchTop3()
 void function TakeScoreboardScreenshot_Delayed()
 {
 	wait 1.5
-	GetLocalClientPlayer().ClientCommand( "jpeg" )
+	entity player = GetLocalClientPlayer()
+	if ( !IsValid( player ) )
+		return
+	player.ClientCommand( "jpeg" )
 }
 
 float function GetGameStartTime()
 {
+	// A mid-intro recording can start after the countdown was broadcast.
+	// Treat an absent deadline as elapsed; never cache it over a later update.
+	if ( level.nv.gameStartTime == null )
+		return Time()
 	return expect float( level.nv.gameStartTime.tofloat() )
 }
 

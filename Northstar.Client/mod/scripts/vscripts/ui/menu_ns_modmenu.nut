@@ -24,7 +24,8 @@ enum filterShow {
 	ONLY_ENABLED = 1,
 	ONLY_DISABLED = 2
 	ONLY_NOT_REQUIRED = 3,
-	ONLY_REQUIRED = 4
+	ONLY_REQUIRED = 4,
+	ONLY_BROKEN = 5
 }
 
 struct {
@@ -41,10 +42,11 @@ struct {
 	var currentButton
 	string searchTerm
 	modData& lastMod
+	bool recoveryWatcherRegistered = false
 } file
 
 const int PANELS_LEN = 15
-const string[3] CORE_MODS = ["Northstar.Client", "Northstar.Coop", "Northstar.CustomServers"] // Shows a warning if you try to disable these
+const string[3] CORE_MODS = ["Northstar.Client", "Northstar.Custom", "Northstar.CustomServers"] // Shows a warning if you try to disable these
 
 void function AddNorthstarModMenu()
 {
@@ -55,6 +57,55 @@ void function AddNorthstarModMenu_MainMenuFooter()
 {
 	string controllerStr = PrependControllerPrompts( BUTTON_Y, "#MENU_TITLE_MODS" )
 	AddMenuFooterOption( GetMenu( "MainMenu" ), BUTTON_Y, controllerStr, "#MENU_TITLE_MODS", AdvanceToModListMenu )
+
+	if ( !file.recoveryWatcherRegistered )
+	{
+		file.recoveryWatcherRegistered = true
+		RegisterSignal( "NSModRecovery_StopWatcher" )
+	}
+	thread WatchModRecoveryReport()
+}
+
+void function WatchModRecoveryReport()
+{
+	Signal( uiGlobal.signalDummy, "NSModRecovery_StopWatcher" )
+	EndSignal( uiGlobal.signalDummy, "NSModRecovery_StopWatcher" )
+
+	while ( true )
+	{
+		wait 0.25
+
+		if ( !NSHasModRecoveryReport() )
+			continue
+
+		if ( GetTopNonDialogMenu() != GetMenu( "MainMenu" ) )
+			continue
+
+		if ( IsDialog( uiGlobal.activeMenu ) )
+			continue
+
+		string header = NSGetModRecoveryReportTitle()
+		string message = NSGetModRecoveryReportBody()
+		bool canSafeMode = NSModRecoveryCanEnterSafeMode()
+		NSAcknowledgeModRecoveryReport()
+
+		DialogData dialogData
+		dialogData.header = header
+		dialogData.message = message
+		dialogData.image = $"ui/menu/common/dialog_error"
+		AddDialogButton( dialogData, "#OPEN_MOD_MANAGER", OpenModListFromRecoveryDialog )
+		if ( canSafeMode )
+			AddDialogButton( dialogData, "#MOD_ENTER_SAFE_MODE", NSActivateSafeModeAndReload )
+		AddDialogButton( dialogData, "#OK" )
+		AddDialogFooter( dialogData, "#A_BUTTON_SELECT" )
+		AddDialogFooter( dialogData, "#B_BUTTON_CANCEL" )
+		OpenDialog( dialogData )
+	}
+}
+
+void function OpenModListFromRecoveryDialog()
+{
+	AdvanceMenu( GetMenu( "ModListMenu" ) )
 }
 
 void function AdvanceToModListMenu( var button )
@@ -115,8 +166,15 @@ void function InitModMenu()
 	)
 	AddMenuFooterOption(
 		file.menu,
+		BUTTON_Y,
+		PrependControllerPrompts( BUTTON_Y, "#MOD_SAFE_MODE" ),
+		"#MOD_SAFE_MODE",
+		OnSafeModeButtonPressed
+	)
+	AddMenuFooterOption(
+		file.menu,
 		BUTTON_BACK,
-		PrependControllerPrompts( BUTTON_Y, "#AUTHENTICATION_AGREEMENT" ),
+		PrependControllerPrompts( BUTTON_BACK, "#AUTHENTICATION_AGREEMENT" ),
 		"#AUTHENTICATION_AGREEMENT",
 		OnAuthenticationAgreementButtonPressed
 	)
@@ -166,11 +224,12 @@ void function OnModMenuClosed()
 
 void function OnModButtonFocused( var button )
 {
-	if( int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) > file.mods.len() )
+	int modIndex = int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) + file.scrollOffset - 1
+	if ( modIndex < 0 || modIndex >= file.mods.len() )
 		return
 
 	file.currentButton = button
-	file.lastMod = file.mods[ int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) + file.scrollOffset - 1 ].mod
+	file.lastMod = file.mods[ modIndex ].mod
 	string modName = file.lastMod.name
 	var rui = Hud_GetRui( Hud_GetChild( file.menu, "LabelDetails" ) )
 
@@ -202,16 +261,24 @@ void function OnModButtonFocused( var button )
 
 void function OnModButtonPressed( var button )
 {
-	string modName = file.mods[ int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) + file.scrollOffset - 1 ].mod.name
+	int panelIdx = int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) - 1
+	int modIndex = panelIdx + file.scrollOffset
+	if ( modIndex < 0 || modIndex >= file.mods.len() || panelIdx < 0 || panelIdx >= file.panels.len() )
+		return
+	string modName = file.mods[ modIndex ].mod.name
 	if ( StaticFind( modName ) && NSIsModEnabled( modName ) )
 		CoreModToggleDialog( modName )
 	else
 	{
 		NSSetModEnabled( modName, !NSIsModEnabled( modName ) )
-		var panel = file.panels[ int ( Hud_GetScriptID( Hud_GetParent( button ) ) ) - 1 ]
+		var panel = file.panels[ panelIdx ]
 		SetControlBoxColor( Hud_GetChild( panel, "ControlBox" ), modName )
 		SetControlBarColor( modName )
 		SetModEnabledHelperImageAsset( Hud_GetChild( panel, "EnabledImage" ), modName )
+		bool isBroken = NSIsModBroken( modName )
+		Hud_SetText( Hud_GetChild( panel, "BtnMod" ), isBroken ? ( Localize( "#MOD_BROKEN_PREFIX" ) + modName ) : modName )
+		Hud_SetVisible( Hud_GetChild( panel, "WarningImage" ), NSIsModRequiredOnClient( modName ) || isBroken )
+		RuiSetString( Hud_GetRui( Hud_GetChild( file.menu, "LabelDetails" ) ), "messageText", FormatModDescription( modName ) )
 		// RefreshMods()
 		UpdateListSliderPosition()
 		UpdateListSliderHeight()
@@ -223,6 +290,18 @@ void function OnReloadModsButtonPressed( var button )
 	ReloadMods()
 }
 
+void function OnSafeModeButtonPressed( var button )
+{
+	DialogData dialogData
+	dialogData.header = "#MOD_SAFE_MODE_CONFIRM_HEADER"
+	dialogData.message = "#MOD_SAFE_MODE_CONFIRM_MESSAGE"
+	AddDialogButton( dialogData, "#MOD_ENTER_SAFE_MODE", NSActivateSafeModeAndReload )
+	AddDialogButton( dialogData, "#CANCEL" )
+	AddDialogFooter( dialogData, "#A_BUTTON_SELECT" )
+	AddDialogFooter( dialogData, "#B_BUTTON_CANCEL" )
+	OpenDialog( dialogData )
+}
+
 void function OnAuthenticationAgreementButtonPressed( var button )
 {
 	NorthstarMasterServerAuthDialog()
@@ -230,7 +309,12 @@ void function OnAuthenticationAgreementButtonPressed( var button )
 
 void function OnModLinkButtonPressed( var button )
 {
-	string modName = file.mods[ int ( Hud_GetScriptID( Hud_GetParent( file.currentButton ) ) ) + file.scrollOffset - 1 ].mod.name
+	if ( file.currentButton == null )
+		return
+	int modIndex = int ( Hud_GetScriptID( Hud_GetParent( file.currentButton ) ) ) + file.scrollOffset - 1
+	if ( modIndex < 0 || modIndex >= file.mods.len() )
+		return
+	string modName = file.mods[ modIndex ].mod.name
 	string link = NSGetModDownloadLinkByModName( modName )
 	if ( link.find("http://") != 0 && link.find("https://") != 0 )
 		link = "http://" + link // links without the http or https protocol get opened in the internal browser
@@ -284,10 +368,16 @@ void function CoreModToggleDialog( string mod )
 
 void function DisableMod()
 {
-	string modName = file.mods[ int ( Hud_GetScriptID( Hud_GetParent( file.currentButton ) ) ) + file.scrollOffset - 1 ].mod.name
+	if ( file.currentButton == null )
+		return
+	int panelIdx = int ( Hud_GetScriptID( Hud_GetParent( file.currentButton ) ) ) - 1
+	int modIndex = panelIdx + file.scrollOffset
+	if ( modIndex < 0 || modIndex >= file.mods.len() || panelIdx < 0 || panelIdx >= file.panels.len() )
+		return
+	string modName = file.mods[ modIndex ].mod.name
 	NSSetModEnabled( modName, false )
 
-	var panel = file.panels[ int ( Hud_GetScriptID( Hud_GetParent( file.currentButton ) ) ) - 1]
+	var panel = file.panels[ panelIdx ]
 	SetControlBoxColor( Hud_GetChild( panel, "ControlBox" ), modName )
 	SetControlBarColor( modName )
 	SetModEnabledHelperImageAsset( Hud_GetChild( panel, "EnabledImage" ), modName )
@@ -327,6 +417,9 @@ void function RefreshMods()
 	array<string> modNames = NSGetModNames()
 	file.mods.clear()
 
+	if ( modNames.len() == 0 )
+		return
+
 	bool reverse = GetConVarBool( "modlist_reverse" )
 
 	int lastLoadPriority = reverse ? NSGetModLoadPriority( modNames[ modNames.len() - 1 ] ) + 1 : -1 
@@ -338,11 +431,16 @@ void function RefreshMods()
 	{
 		string mod = modNames[i]
 
+		// Do not display remote mods
+		if ( NSIsModRemote( mod ) )
+			continue
+
 		if ( searchTerm.len() && mod.tolower().find( searchTerm ) == null )
 			continue
 
 		bool enabled = NSIsModEnabled( mod )
 		bool required = NSIsModRequiredOnClient( mod )
+		bool broken = NSIsModBroken( mod )
 		switch ( GetConVarInt( "filter_mods" ) )
 		{
 			case filterShow.ONLY_ENABLED:
@@ -359,6 +457,10 @@ void function RefreshMods()
 				break
 			case filterShow.ONLY_NOT_REQUIRED:
 				if( required )
+					continue
+				break
+			case filterShow.ONLY_BROKEN:
+				if ( !broken )
 					continue
 				break
 		}
@@ -424,9 +526,10 @@ void function DisplayModPanels()
 		}
 		else
 		{
+			bool isBroken = NSIsModBroken( mod.name )
 			Hud_SetEnabled( btn, true )
 			Hud_SetVisible( btn, true )
-			Hud_SetText( btn, mod.name )
+			Hud_SetText( btn, isBroken ? ( Localize( "#MOD_BROKEN_PREFIX" ) + mod.name ) : mod.name )
 
 			Hud_SetVisible( headerLabel, false )
 
@@ -434,7 +537,7 @@ void function DisplayModPanels()
 			Hud_SetVisible( box, true )
 			Hud_SetVisible( line, false )
 
-			Hud_SetVisible( warning, NSIsModRequiredOnClient( c.mod.name ) )
+			Hud_SetVisible( warning, NSIsModRequiredOnClient( c.mod.name ) || isBroken )
 
 			SetModEnabledHelperImageAsset( enabledImage, c.mod.name )
 		}
@@ -485,6 +588,8 @@ vector function GetControlColorForMod( string modName )
 			default:
 				return <0,1,0>
 		}
+	else if ( NSIsModBroken( modName ) )
+		return <1.0, 0.55, 0.0>
 	else
 		switch ( GetConVarInt( "colorblind_mode" ) )
 		{
@@ -501,6 +606,16 @@ vector function GetControlColorForMod( string modName )
 string function FormatModDescription( string modName )
 {
 	string ret
+	if ( NSIsSafeModeActive() )
+		ret += Localize( "#MOD_SAFE_MODE_BANNER" ) + "\n\n"
+
+	if ( NSIsModBroken( modName ) )
+	{
+		ret += Localize( "#MOD_BROKEN_DETAILS_HEADER" ) + "\n"
+		ret += NSGetModBrokenReason( modName ) + "\n"
+		ret += Localize( "#MOD_BROKEN_DETAILS_HINT" ) + "\n\n"
+	}
+
 	// version
 	ret += format( "Version %s\n", NSGetModVersionByModName( modName ) )
 
@@ -546,7 +661,7 @@ void function UpdateMouseDeltaBuffer(int x, int y)
 
 void function SliderBarUpdate()
 {
-	if ( file.mods.len() <= 15 )
+	if ( file.mods.len() <= PANELS_LEN )
 		return
 
 	var sliderButton = Hud_GetChild( file.menu , "BtnModListSlider" )
@@ -559,8 +674,8 @@ void function SliderBarUpdate()
 	float maxHeight = 604.0  * (GetScreenSize()[1] / 1080.0)
 	float maxYPos = minYPos - (maxHeight - Hud_GetHeight( sliderPanel ))
 	float useableSpace = (maxHeight - Hud_GetHeight( sliderPanel ))
-
-	float jump = minYPos - (useableSpace / ( float( file.mods.len())))
+	if ( useableSpace <= 0.0 )
+		return
 
 	// got local from official respaw scripts, without untyped throws an error
 	local pos =	Hud_GetPos(sliderButton)[1]
@@ -588,7 +703,9 @@ void function UpdateListSliderPosition()
 	float minYPos = -40.0 * (GetScreenSize()[1] / 1080.0)
 	float useableSpace = (604.0 * (GetScreenSize()[1] / 1080.0) - Hud_GetHeight( sliderPanel ))
 
-	float jump = minYPos - (useableSpace / ( mods - float( PANELS_LEN ) ) * file.scrollOffset)
+	float jump = minYPos
+	if ( mods > float( PANELS_LEN ) && useableSpace > 0.0 )
+		jump = minYPos - (useableSpace / ( mods - float( PANELS_LEN ) ) * file.scrollOffset)
 
 	if ( jump > minYPos ) jump = minYPos
 
@@ -608,7 +725,7 @@ void function UpdateListSliderHeight()
 	float maxHeight = 604.0 * (GetScreenSize()[1] / 1080.0)
 	float minHeight = 80.0 * (GetScreenSize()[1] / 1080.0)
 
-	float height = maxHeight * ( float( PANELS_LEN ) / mods )
+	float height = mods > 0.0 ? ( maxHeight * ( float( PANELS_LEN ) / mods ) ) : maxHeight
 
 	if ( height > maxHeight ) height = maxHeight
 	if ( height < minHeight ) height = minHeight

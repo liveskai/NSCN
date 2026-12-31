@@ -5897,21 +5897,7 @@ bool function IsItemLocked( entity player, string ref )
 
 bool function IsItemLockedForEntitlement( entity player, string ref, string parentRef = "" )
 {
-	string fullRef = GetFullRef( ref, parentRef )
-
-	foreach ( int entitlementId in file.entitlementUnlocks[fullRef].entitlementIds )
-	{
-		//printt( "entitlement check", fullRef, entitlementId )
-		#if SERVER
-			if ( player.HasEntitlement( entitlementId ) )
-				return false
-		#else
-			if ( LocalPlayerHasEntitlement( entitlementId ) )
-				return false
-		#endif
-	}
-
-	return true
+	return false
 }
 
 
@@ -5923,7 +5909,7 @@ bool function IsSubItemOwned( entity player, string ref, string parentRef )
 
 	Assert( IsValid( player ) )
 
-	if ( !ItemDefined( ref ) )
+	if ( !ItemDefined( ref ) && !SubitemDefined( parentRef, ref ) )
 	{
 		CodeWarning( "undefined item? " + ref )
 		return false
@@ -7660,20 +7646,31 @@ bool function ClientCommand_ClearNewStatus( entity player, array<string> args )
 		return false
 
 	string ref = args[0]
+	int refType
 
-	if ( !ItemDefined( ref ) )
+	if ( ItemDefined( ref ) )
+	{
+		ItemData itemData = GetItemData( ref )
+		refType = itemData.itemType
+	}
+	else
 	{
 		if ( args.len() != 2 )
 			return false
 
 		string parentRef = args[1]
 
-		if ( !SubitemDefined( parentRef, ref ) )
+		if ( !ItemDefined( parentRef ) || !SubitemDefined( parentRef, ref ) )
 			return false
+
+		refType = GetSubitemType( parentRef, ref )
 	}
 
-	ItemData itemData = GetItemData( ref )
-	int refType = itemData.itemType
+	if ( IsSubItemType( refType ) || args.len() > 1 )
+	{
+		if ( args.len() != 2 || !ItemDefined( args[1] ) || !SubitemDefined( args[1], ref ) )
+			return false
+	}
 
 	if ( !IsSubItemType( refType ) )
 	{
@@ -7853,6 +7850,9 @@ void function ClearItemOwned( entity player, string ref, string parentRef = "" )
 
 bool function ClientCommand_DEV_GiveFDUnlockPoint( entity player, array<string> args )
 {
+	if ( !GetConVarBool( "sv_cheats" ) )
+		return true
+
 	if ( args.len() == 0 )
 		return false
 
@@ -7860,6 +7860,9 @@ bool function ClientCommand_DEV_GiveFDUnlockPoint( entity player, array<string> 
 		return false
 
 	string parentRef = args[0]
+	if ( !ItemDefined( parentRef ) || GetItemType( parentRef ) != eItemTypes.TITAN )
+		return false
+
 	printt( "GIVE PLAYER UNLOCK POINT ", parentRef  )
 	Player_GiveFDUnlockPoints( player, 1 )
 	return true
@@ -7867,6 +7870,9 @@ bool function ClientCommand_DEV_GiveFDUnlockPoint( entity player, array<string> 
 
 bool function ClientCommand_DEV_ResetTitanProgression( entity player, array<string> args )
 {
+	if ( !GetConVarBool( "sv_cheats" ) )
+		return true
+
 	if ( args.len() == 0 )
 		return false
 
@@ -7874,6 +7880,9 @@ bool function ClientCommand_DEV_ResetTitanProgression( entity player, array<stri
 		return false
 
 	string titanRef = args[0]
+	if ( !ItemDefined( titanRef ) || GetItemType( titanRef ) != eItemTypes.TITAN )
+		return false
+
 	printt( "RESET PLAYER TITAN PROGRESSION ", titanRef  )
 	SetAvailableFDUnlockPoints( player, titanRef, 0 )
 
@@ -7893,21 +7902,35 @@ bool function ClientCommand_BuyItem( entity player, array<string> args )
 	if ( args.len() == 0 )
 		return false
 
-	string ref = args[0]
+	if ( !IsValid( player ) )
+		return false
 
-	if ( !ItemDefined( ref ) )
+	string ref = args[0]
+	int refType
+
+	if ( ItemDefined( ref ) )
+	{
+		refType = GetItemType( ref )
+	}
+	else
 	{
 		if ( args.len() != 2 )
 			return false
 
-		string parentRef = args[1]
+		string parentRefCheck = args[1]
 
-		if ( !SubitemDefined( parentRef, ref ) )
+		if ( !ItemDefined( parentRefCheck ) || !SubitemDefined( parentRefCheck, ref ) )
 			return false
+
+		refType = GetSubitemType( parentRefCheck, ref )
 	}
 
-	if ( !IsValid( player ) )
-		return false
+	bool isSubItem = IsSubItemType( refType ) || args.len() > 1
+	if ( isSubItem )
+	{
+		if ( args.len() != 2 || !ItemDefined( args[ 1 ] ) || !SubitemDefined( args[ 1 ], ref ) )
+			return false
+	}
 
 	string parentRef
 
@@ -7915,13 +7938,11 @@ bool function ClientCommand_BuyItem( entity player, array<string> args )
 
 	string fullItemName = ref
 
-	if ( args.len() > 1 )
+	if ( isSubItem )
 	{
 		parentRef = args[ 1 ]
 		cost = GetSubitemCost( parentRef, ref )
-
-		for ( int i = 1; i < args.len(); i++ )
-			fullItemName += " " + args[i]
+		fullItemName += " " + parentRef
 	}
 	else
 	{
@@ -7931,8 +7952,11 @@ bool function ClientCommand_BuyItem( entity player, array<string> args )
 	if ( cost <= 0 )
 		return false
 
+	if ( isSubItem ? IsSubItemOwned( player, ref, parentRef ) : IsItemOwned( player, ref ) )
+		return false
+
 	int creditsAvailable
-	bool isFDUpgrade = GetItemType( ref ) == eItemTypes.TITAN_FD_UPGRADE
+	bool isFDUpgrade = refType == eItemTypes.TITAN_FD_UPGRADE
 	if ( isFDUpgrade )
 	{
 		creditsAvailable = GetAvailableFDUnlockPoints( player, parentRef )
@@ -7965,16 +7989,29 @@ bool function ClientCommand_BuyTicket( entity player, array<string> args )
 	if ( !IsValid( player ) )
 		return true
 
+	if ( args.len() < 1 )
+		return true
+
+	int numTickets
+	try
+	{
+		numTickets = int( args[0] )
+	}
+	catch ( ex )
+	{
+		return true
+	}
+
+	if ( numTickets <= 0 || numTickets > 100 )
+		return true
+
 	ItemDisplayData displayData = GetItemDisplayData( "coliseum_ticket" )
 	string itemName = GetItemName( "coliseum_ticket" )
 	string ref = displayData.ref
 
-
-	int numTickets = 1
-	if ( args.len() > 0 )
-		numTickets = int( args[0] )
-
 	int cost = GetItemCost( ref ) * numTickets
+	if ( cost <= 0 )
+		return true
 
 	int creditsAvailable = GetAvailableCredits( player )
 
@@ -10094,7 +10131,7 @@ void function InitUnlockAsEntitlement( string itemRef, string parentRef, int ent
 		unlock = file.entitlementUnlocks[fullRef]
 	}
 
-	unlock.entitlementIds.append( 1 ) // Using `1` here instead of the huge DLC check I did previously. Having the `1` seems to keep all paid cosmetics unlocked with progression enabled.
+	unlock.entitlementIds.append( entitlementId )
 }
 
 array<int> function GetEntitlementIds( string itemRef, string parentRef = "" )

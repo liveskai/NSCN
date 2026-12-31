@@ -468,6 +468,7 @@ void function UICodeCallback_OnSpLogDisplayed()
 void function UICodeCallback_ErrorDialog( string errorDetails )
 {
 	printt( "UICodeCallback_ErrorDialog: " +  errorDetails )
+
 	thread OpenErrorDialog( errorDetails )
 }
 
@@ -792,6 +793,10 @@ void function UpdateMenusOnConnect( string levelname )
 	// TODO: The order things are called in should be predictable so this isn't needed
 	while ( !uiGlobal.mapSupportsMenuModelsUpdated )
 	{
+		// No level is loading: the UI VM restarted (display mode change), so MenuModels_Init() won't run again
+		if ( !uiGlobal.isLoading && CanRunClientScript() )
+			RunClientScript( "ResendMapSupportsMenuModels" )
+
 		//printt( Time(), "beginning waitframe, uiGlobal.mapSupportsMenuModelsUpdated is:", uiGlobal.mapSupportsMenuModelsUpdated )
 		WaitFrame()
 		//printt( Time(), "ended waitframe, uiGlobal.mapSupportsMenuModelsUpdated is:", uiGlobal.mapSupportsMenuModelsUpdated )

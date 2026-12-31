@@ -1,0 +1,930 @@
+/*
+ * Copyright (C) 2013, 2014, 2015 Apple Inc.  All rights reserved.
+ * Portions Copyright (C) 2026 Ultralight, Inc.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
+ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
+ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+/* =========================================================================
+ * Ultralight media controls: dark cinematic skin.
+ *
+ * White icons on a dark bottom-aligned gradient bar. Icon glyphs are
+ * inlined as SVG data URIs.
+ *
+ * Some controls render conditionally, only when the media element reports
+ * the matching capability:
+ *   - fullscreen button: video.webkitSupportsFullscreen
+ *   - captions button: the media exposes text tracks or multiple audio tracks
+ *   - PiP button: video.webkitSupportsPresentationMode('picture-in-picture')
+ * The styling for these is always present so they look right the moment the
+ * capability becomes available. Wireless / external-target playback is not
+ * supported, so its CSS is omitted entirely.
+ * ========================================================================= */
+
+/* ---------- Full-page media (video document) ---------- */
+
+video:-webkit-full-page-media {
+    margin: auto;
+    position: absolute;
+    top: 0; right: 0; bottom: 0; left: 0;
+}
+
+/* ---------- Controls shadow root ---------- */
+
+::-webkit-media-controls {
+    width: inherit;
+    height: inherit;
+    position: relative;
+    display: flex !important;
+    align-items: stretch;
+    justify-content: flex-end;
+    flex-direction: column;
+    font-family: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+    font-size: 13px;
+    color: white;
+    white-space: nowrap;
+    -webkit-font-smoothing: antialiased;
+    -webkit-user-select: none;
+}
+
+::-webkit-media-controls.placeholder-showing {
+    overflow: hidden;
+}
+
+/* ---------- Text track (captions/subtitles) container ---------- */
+
+video::-webkit-media-text-track-container,
+audio::-webkit-media-text-track-container {
+    position: relative;
+    flex: 1 1 auto;
+    text-align: center;
+    color: white;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-transform: none;
+    text-indent: 0;
+    text-decoration: none;
+    pointer-events: none;
+    -webkit-user-select: none;
+    overflow: hidden;
+    padding-bottom: 5px;
+    z-index: 0;
+    -webkit-line-box-contain: block inline-box replaced;
+}
+
+video::cue {
+    background-color: rgba(0, 0, 0, 0.8);
+    font-family: system-ui, sans-serif;
+}
+
+video::cue(:future) {
+    color: #c0c0c0;
+}
+
+video::-webkit-media-text-track-display {
+    position: absolute;
+    overflow: hidden;
+    white-space: pre-wrap;
+    box-sizing: border-box;
+    font: 22px system-ui, sans-serif;
+}
+
+video::-webkit-media-text-track-display-backdrop {
+    display: inline-block;
+}
+
+video::-webkit-media-text-track-container b { font-weight: bold; }
+video::-webkit-media-text-track-container i { font-style: italic; }
+video::-webkit-media-text-track-container u { text-decoration: underline; }
+
+video::-webkit-media-text-track-container .hidden,
+audio::-webkit-media-text-track-container .hidden {
+    display: none;
+}
+
+/* ---------- Big centered play overlay ---------- */
+/* Shown before first playback (class .started-playing gates it off afterward). */
+
+video::-webkit-media-controls .big-play-button {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 80px;
+    height: 80px;
+    border: 0;
+    border-radius: 50%;
+    padding: 0;
+    background-color: rgba(0, 0, 0, 0.55);
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 13" fill="white"><path d="M0.967370794,12.5643525 C1.25384013,12.5643525 1.49732146,12.4497692 1.78379079,12.2850567 L10.1340375,7.45823467 C10.7284481,7.10732 10.9361281,6.87815333 10.9361281,6.49859467 C10.9361281,6.119036 10.7284481,5.88986933 10.1340375,5.54612667 L1.78379079,0.71214 C1.49732146,0.547433333 1.25384013,0.44 0.967370794,0.44 C0.437434794,0.44 0.108006794,0.841045333 0.108006794,1.4641 L0.108006794,11.5331031 C0.108006794,12.1561499 0.437434794,12.5643525 0.967370794,12.5643525 Z"/></svg>');
+    background-repeat: no-repeat;
+    background-position: 55% center;
+    background-size: 28px auto;
+    cursor: pointer;
+    opacity: 0;                       /* fades in when .ready-for-playback lands */
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease, background-color 0.2s ease;
+    z-index: 2;
+}
+
+/* Fade in only once the element can actually begin playback, which avoids
+ * the brief flash for fast-loading videos that become playable in under
+ * 100 ms. */
+video::-webkit-media-controls.ready-for-playback .big-play-button {
+    opacity: 0.95;
+    pointer-events: auto;
+}
+
+video::-webkit-media-controls.ready-for-playback .big-play-button:hover {
+    opacity: 1;
+    background-color: rgba(0, 0, 0, 0.72);
+    transform: translate(-50%, -50%) scale(1.06);
+}
+
+video::-webkit-media-controls .big-play-button:focus {
+    outline: 0;
+}
+
+video::-webkit-media-controls .big-play-button:focus-visible {
+    outline: 2px solid white;
+    outline-offset: 4px;
+}
+
+/* Hide entirely once playback has started, for audio-only video-element content
+ * (audioTracks && !videoTracks), or for actual <audio> elements. */
+video::-webkit-media-controls.started-playing .big-play-button,
+video::-webkit-media-controls .big-play-button.hidden,
+audio::-webkit-media-controls .big-play-button {
+    display: none;
+}
+
+/* ---------- Click-to-toggle play/pause pulse overlay ---------- */
+/* Brief icon flash on click-anywhere-on-video. */
+
+/* Pulse driven by plain transitions rather than a @keyframes animation.
+ * This is more broadly supported and doesn't require caching keyframe rules
+ * that get reapplied dynamically. JS toggles .pulsing on click (instant
+ * visible), then removes it ~180 ms later so the transition fades it out.
+ * Size (width/height/margins/background-size) is set inline by JS based on
+ * the element's dimensions so the pulse scales with large players. */
+video::-webkit-media-controls .play-pulse {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    border-radius: 50%;
+    background-color: rgba(0, 0, 0, 0.5);
+    background-repeat: no-repeat;
+    background-position: 55% center;
+    opacity: 0;
+    transform: scale(0.8);
+    pointer-events: none;
+    z-index: 2;
+    transition: opacity 0.45s ease-out, transform 0.45s ease-out;
+}
+
+video::-webkit-media-controls .play-pulse.pulsing {
+    opacity: 1;
+    transform: scale(1.0);
+    transition: opacity 0s, transform 0s;
+}
+
+video::-webkit-media-controls .play-pulse.play-icon {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 13" fill="white"><path d="M0.967370794,12.5643525 C1.25384013,12.5643525 1.49732146,12.4497692 1.78379079,12.2850567 L10.1340375,7.45823467 C10.7284481,7.10732 10.9361281,6.87815333 10.9361281,6.49859467 C10.9361281,6.119036 10.7284481,5.88986933 10.1340375,5.54612667 L1.78379079,0.71214 C1.49732146,0.547433333 1.25384013,0.44 0.967370794,0.44 C0.437434794,0.44 0.108006794,0.841045333 0.108006794,1.4641 L0.108006794,11.5331031 C0.108006794,12.1561499 0.437434794,12.5643525 0.967370794,12.5643525 Z"/></svg>');
+}
+
+video::-webkit-media-controls .play-pulse.pause-icon {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 13" fill="white"><path d="M1.71529125,12.9604158 L3.52437125,12.9604158 C4.2146875,12.9604158 4.57967875,12.5954245 4.57967875,11.8971831 L4.57967875,1.09029125 C4.57967875,0.368255 4.2146875,0.035 3.52437125,0.035 L1.71529125,0.035 C1.02499125,0.035 0.66,0.39999125 0.66,1.09029125 L0.66,11.8971831 C0.66,12.5954245 1.02499125,12.9604158 1.71529125,12.9604158 Z M7.4837325,12.9604158 L9.28486625,12.9604158 C9.9831125,12.9604158 10.3401738,12.5954245 10.3401738,11.8971831 L10.3401738,1.09029125 C10.3401738,0.368255 9.9831125,0.035 9.28486625,0.035 L7.4837325,0.035 C6.78548625,0.035 6.420495,0.39999125 6.420495,1.09029125 L6.420495,11.8971831 C6.420495,12.5954245 6.78548625,12.9604158 7.4837325,12.9604158 Z"/></svg>');
+}
+
+audio::-webkit-media-controls .play-pulse {
+    display: none;
+}
+
+
+/* ---------- Control panel + gradient background ---------- */
+
+video::-webkit-media-controls-panel,
+audio::-webkit-media-controls-panel {
+    box-sizing: border-box;
+    position: relative;
+    bottom: 0;
+    width: 100%;
+    min-height: 56px;
+    height: 56px;
+    padding: 0 14px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    direction: ltr;
+    -webkit-user-select: none;
+    transition: opacity 0.25s ease-out;
+    font-size: 13px;
+    line-height: 1;
+    background-color: transparent;
+    -webkit-text-zoom: reset;
+}
+
+video::-webkit-media-controls-panel {
+    opacity: 0;
+}
+
+video::-webkit-media-controls-panel.show,
+video::-webkit-media-controls-panel.paused,
+video::-webkit-media-controls-panel:hover {
+    cursor: inherit;
+    opacity: 1;
+}
+
+video::-webkit-media-controls-panel.hidden,
+audio::-webkit-media-controls-panel.hidden {
+    display: none;
+}
+
+video::-webkit-media-controls-panel.picture-in-picture,
+audio::-webkit-media-controls-panel.picture-in-picture {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* Audio-only content landed in a <video> element: the control bar renders as
+ * a compact audio strip, vertically centered in whatever size the page gives
+ * the element. Solid dark bg (no cinematic gradient, no video to fade into)
+ * and always visible (no hover auto-hide). */
+video::-webkit-media-controls-panel.no-video {
+    position: absolute !important;
+    left: 0;
+    right: 0;
+    top: 50% !important;
+    bottom: auto !important;
+    transform: translateY(-50%);
+    height: 56px !important;
+    min-height: 56px !important;
+    background-color: rgb(22, 22, 22) !important;
+    opacity: 1 !important;
+}
+
+/* Suppress the 150-px gradient container when there's no video to fade against. */
+video::-webkit-media-controls-panel.no-video [pseudo="-webkit-media-controls-panel-background-container"] {
+    display: none;
+}
+
+/* Gradient fade extends above the 56px panel for the signature cinematic look. */
+video::-webkit-media-controls-panel-background-container {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 150px;
+    pointer-events: none;
+    background: linear-gradient(
+        to top,
+        rgba(0, 0, 0, 0.78) 0%,
+        rgba(0, 0, 0, 0.55) 28%,
+        rgba(0, 0, 0, 0.15) 70%,
+        rgba(0, 0, 0, 0) 100%);
+    z-index: 0;
+}
+
+audio::-webkit-media-controls-panel-background-container {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100%;
+    background-color: #1a1a1a;
+    z-index: 0;
+}
+
+/* Legacy tint/background boxes are rendered transparent: container does all the work. */
+video::-webkit-media-controls-panel-tint,
+audio::-webkit-media-controls-panel-tint,
+video::-webkit-media-controls-panel-background,
+audio::-webkit-media-controls-panel-background {
+    background: transparent !important;
+    -webkit-backdrop-filter: none;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+/* Autoplay-blocked click-to-play fallback (invisible overlay). */
+audio::-webkit-media-show-controls { display: none !important; }
+video::-webkit-media-show-controls {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    display: block;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 10px;
+    opacity: 0;
+    border: 0;
+    background: none;
+    appearance: none;
+}
+
+/* ---------- Buttons (shared base) ---------- */
+
+video::-webkit-media-controls-panel button,
+audio::-webkit-media-controls-panel button {
+    appearance: none;
+    display: block;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    background-color: transparent;
+    background-origin: content-box;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 20px auto;
+    color: white;
+    cursor: pointer;
+    opacity: 0.85;
+    transform: translateZ(0);
+    transition: opacity 0.15s ease, transform 0.15s ease;
+    position: relative;
+    z-index: 1;
+}
+
+video::-webkit-media-controls-panel button:hover,
+audio::-webkit-media-controls-panel button:hover {
+    opacity: 1;
+    transform: translateZ(0) scale(1.08);
+}
+
+video::-webkit-media-controls-panel button:focus,
+audio::-webkit-media-controls-panel button:focus {
+    outline: 0;
+}
+
+video::-webkit-media-controls-panel button:focus-visible,
+audio::-webkit-media-controls-panel button:focus-visible {
+    outline: 2px solid white;
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
+video::-webkit-media-controls-panel button:active,
+audio::-webkit-media-controls-panel button:active {
+    transform: translateZ(0) scale(0.95);
+    transition: transform 0.06s ease;
+}
+
+/* ---------- Play / Pause ---------- */
+/* Default icon (not .paused): video is playing → show the pause glyph. */
+
+video::-webkit-media-controls-play-button,
+audio::-webkit-media-controls-play-button {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 13" fill="white"><path d="M1.71529125,12.9604158 L3.52437125,12.9604158 C4.2146875,12.9604158 4.57967875,12.5954245 4.57967875,11.8971831 L4.57967875,1.09029125 C4.57967875,0.368255 4.2146875,0.035 3.52437125,0.035 L1.71529125,0.035 C1.02499125,0.035 0.66,0.39999125 0.66,1.09029125 L0.66,11.8971831 C0.66,12.5954245 1.02499125,12.9604158 1.71529125,12.9604158 Z M7.4837325,12.9604158 L9.28486625,12.9604158 C9.9831125,12.9604158 10.3401738,12.5954245 10.3401738,11.8971831 L10.3401738,1.09029125 C10.3401738,0.368255 9.9831125,0.035 9.28486625,0.035 L7.4837325,0.035 C6.78548625,0.035 6.420495,0.39999125 6.420495,1.09029125 L6.420495,11.8971831 C6.420495,12.5954245 6.78548625,12.9604158 7.4837325,12.9604158 Z"/></svg>');
+    background-size: 14px auto;
+    margin-right: 4px;
+}
+
+video::-webkit-media-controls-play-button.paused,
+audio::-webkit-media-controls-play-button.paused {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 13" fill="white"><path d="M0.967370794,12.5643525 C1.25384013,12.5643525 1.49732146,12.4497692 1.78379079,12.2850567 L10.1340375,7.45823467 C10.7284481,7.10732 10.9361281,6.87815333 10.9361281,6.49859467 C10.9361281,6.119036 10.7284481,5.88986933 10.1340375,5.54612667 L1.78379079,0.71214 C1.49732146,0.547433333 1.25384013,0.44 0.967370794,0.44 C0.437434794,0.44 0.108006794,0.841045333 0.108006794,1.4641 L0.108006794,11.5331031 C0.108006794,12.1561499 0.437434794,12.5643525 0.967370794,12.5643525 Z"/></svg>');
+}
+
+/* Rewind button is not appended to the inline panel (see mediaControls.js).
+ * Leave the SVG mapping so fullscreen layout or future callers still get an icon. */
+video::-webkit-media-controls-rewind-button,
+audio::-webkit-media-controls-rewind-button {
+    display: none;
+}
+
+/* ---------- Time displays ---------- */
+
+video::-webkit-media-controls-current-time-display,
+video::-webkit-media-controls-time-remaining-display,
+audio::-webkit-media-controls-current-time-display,
+audio::-webkit-media-controls-time-remaining-display {
+    -webkit-user-select: none;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    cursor: default;
+    overflow: hidden;
+    color: white;
+    opacity: 0.9;
+    letter-spacing: 0.02em;
+    word-spacing: normal;
+    line-height: 1;
+    text-transform: none;
+    text-indent: 0;
+    text-decoration: none;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+    font-size: 13px !important;
+    font-style: normal !important;
+    font-weight: 500 !important;
+    -webkit-text-size-adjust: none;
+    height: 100%;
+    position: relative;
+    z-index: 1;
+}
+
+video::-webkit-media-controls-current-time-display,
+audio::-webkit-media-controls-current-time-display {
+    margin: 0 10px 0 4px;
+    width: 40px;
+    min-width: 40px;
+    justify-content: flex-end;
+}
+
+video::-webkit-media-controls-time-remaining-display,
+audio::-webkit-media-controls-time-remaining-display {
+    margin: 0 4px 0 10px;
+    width: 44px;
+    min-width: 44px;
+    justify-content: flex-start;
+}
+
+video::-webkit-media-controls-current-time-display.five-digit-time,
+audio::-webkit-media-controls-current-time-display.five-digit-time { min-width: 50px; }
+video::-webkit-media-controls-time-remaining-display.five-digit-time,
+audio::-webkit-media-controls-time-remaining-display.five-digit-time { min-width: 54px; }
+video::-webkit-media-controls-current-time-display.six-digit-time,
+audio::-webkit-media-controls-current-time-display.six-digit-time { min-width: 58px; }
+video::-webkit-media-controls-time-remaining-display.six-digit-time,
+audio::-webkit-media-controls-time-remaining-display.six-digit-time { min-width: 62px; }
+
+/* ---------- Timeline (progress / scrubber) ---------- */
+
+video::-webkit-media-controls-timeline-container,
+audio::-webkit-media-controls-timeline-container {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 1 1 0;
+    min-width: 0;
+    position: relative;
+    padding: 0 6px;
+    height: 100%;
+    z-index: 1;
+}
+
+video::-webkit-media-controls-panel .thumbnail-track,
+audio::-webkit-media-controls-panel .thumbnail-track {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 20px;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    /* NB: do NOT set flex-direction: column here, the timeline child has
+     * `flex: 1 1 0` and needs the default row main-axis to grow horizontally. */
+    cursor: pointer;
+}
+
+video::-webkit-media-controls-timeline,
+audio::-webkit-media-controls-timeline {
+    appearance: none !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;            /* range input defaults to auto min-width; force-shrinkable */
+    height: 20px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background-size: 100% 100% !important;
+    background-repeat: no-repeat;
+    background-color: transparent;
+    cursor: pointer;
+}
+
+video::-webkit-media-controls-timeline::-webkit-slider-thumb,
+audio::-webkit-media-controls-timeline::-webkit-slider-thumb {
+    appearance: none !important;
+    width: 14px !important;
+    height: 14px !important;
+    border: 0 !important;
+    border-radius: 50% !important;
+    background: white !important;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+/* Reveal the timeline thumb on hover or while the user is dragging it. */
+video::-webkit-media-controls-timeline:hover::-webkit-slider-thumb,
+video::-webkit-media-controls-timeline:active::-webkit-slider-thumb,
+audio::-webkit-media-controls-timeline:hover::-webkit-slider-thumb,
+audio::-webkit-media-controls-timeline:active::-webkit-slider-thumb {
+    opacity: 1;
+}
+
+/* ---------- Scrub thumbnail (preview on hover) ---------- */
+
+video::-webkit-media-controls-panel .thumbnail,
+audio::-webkit-media-controls-panel .thumbnail {
+    position: absolute;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    bottom: 24px;
+    width: 120px;
+    height: 68px;
+    margin-left: -60px;
+    border: 2px solid rgba(255, 255, 255, 0.9);
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+    background-color: black;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+video::-webkit-media-controls-panel .thumbnail-image,
+audio::-webkit-media-controls-panel .thumbnail-image {
+    width: 100%;
+    height: 100%;
+}
+
+video::-webkit-media-controls-panel .thumbnail.show,
+audio::-webkit-media-controls-panel .thumbnail.show {
+    opacity: 1;
+}
+
+/* ---------- Mute + inline horizontal volume ---------- */
+
+video::-webkit-media-controls-panel .mute-box,
+audio::-webkit-media-controls-panel .mute-box {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    height: 36px;
+    width: 36px;          /* collapsed width (just the speaker button) */
+    flex: 0 0 36px;
+    margin: 0 4px 0 6px;
+    overflow: hidden;
+    transition: width 0.2s ease, flex-basis 0.2s ease;
+    z-index: 1;
+}
+
+/* DOM order inside muteBox is [volumeBox, muteButton]; force visual order
+ * to put the speaker first so the collapsed 36px window shows the icon. */
+video::-webkit-media-controls-panel .mute-box > *,
+audio::-webkit-media-controls-panel .mute-box > * {
+    flex-shrink: 0;
+}
+video::-webkit-media-controls-mute-button,
+audio::-webkit-media-controls-mute-button {
+    order: 0;
+}
+video::-webkit-media-controls-panel .volume-box,
+audio::-webkit-media-controls-panel .volume-box {
+    order: 1;
+}
+
+/* Expand on hover (or focus-within for keyboard users) to reveal the slider.
+ * Gated on .can-expand-volume set by JS; below ~420 px panel width, the
+ * expanded box would overflow into the timeline, so we keep it collapsed. */
+video::-webkit-media-controls-panel.can-expand-volume .mute-box:hover,
+video::-webkit-media-controls-panel.can-expand-volume .mute-box:focus-within,
+audio::-webkit-media-controls-panel.can-expand-volume .mute-box:hover,
+audio::-webkit-media-controls-panel.can-expand-volume .mute-box:focus-within {
+    width: 110px;
+    flex: 0 0 110px;
+}
+
+/* No-audio dim state (audio track list empty and no decoded audio bytes yet). */
+video::-webkit-media-controls-panel .mute-box.no-audio,
+audio::-webkit-media-controls-panel .mute-box.no-audio {
+    opacity: 0.4;
+    pointer-events: none;
+}
+
+/* Audio-only (either an <audio> element or audio-only content in a <video>):
+ * volume slider is always visible next to the speaker, no hover-expand, since
+ * audio UX revolves around volume control and the player is always narrow. */
+video::-webkit-media-controls-panel.no-video .mute-box,
+audio::-webkit-media-controls-panel.no-video .mute-box {
+    width: 96px !important;
+    flex: 0 0 96px !important;
+    overflow: visible !important;
+    transition: none !important;
+}
+
+video::-webkit-media-controls-panel.no-video .volume-box,
+audio::-webkit-media-controls-panel.no-video .volume-box {
+    width: 52px;
+    margin-left: 6px;
+}
+
+video::-webkit-media-controls-panel.no-video [pseudo="-webkit-media-controls-volume-slider"],
+audio::-webkit-media-controls-panel.no-video [pseudo="-webkit-media-controls-volume-slider"] {
+    min-width: 0 !important;
+    width: 48px !important;
+}
+
+/* Volume popover: inline horizontal slot to the right of the speaker. */
+video::-webkit-media-controls-panel .volume-box,
+audio::-webkit-media-controls-panel .volume-box {
+    position: static;
+    display: flex;
+    align-items: center;
+    margin-left: 4px;
+    width: 68px;
+    height: 100%;
+    background: transparent;
+    border: 0;
+    clip-path: none;
+    opacity: 1;
+    overflow: visible;
+}
+
+/* Legacy volume-box bg/tint overlays, kept in DOM, visually inert here. */
+video::-webkit-media-controls-volume-slider-container-background,
+audio::-webkit-media-controls-volume-slider-container-background,
+video::-webkit-media-controls-volume-slider-container-tint,
+audio::-webkit-media-controls-volume-slider-container-tint {
+    display: none;
+}
+
+/* Volume slider: horizontal, 60x12 track; canvas does the fill, thumb is a transparent hit area. */
+video::-webkit-media-controls-volume-slider,
+audio::-webkit-media-controls-volume-slider {
+    appearance: none !important;
+    box-sizing: border-box !important;
+    height: 12px !important;
+    min-width: 60px !important;
+    width: 60px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background-color: transparent !important;
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
+    cursor: pointer;
+    transform: none;
+}
+
+video::-webkit-media-controls-volume-slider::-webkit-slider-thumb,
+audio::-webkit-media-controls-volume-slider::-webkit-slider-thumb {
+    appearance: none !important;
+    width: 12px !important;
+    height: 12px !important;
+    border: 0 !important;
+    border-radius: 50% !important;
+    background: white !important;
+    cursor: pointer;
+}
+
+/* Fullscreen-only min/max chevrons (old layout), hidden in inline. */
+video::-webkit-media-controls-volume-min-button,
+video::-webkit-media-controls-volume-max-button {
+    display: none;
+}
+
+/* ---------- Mute button: dynamic speaker glyph ---------- */
+/* JS sets one of volume-level-0|1|2|3 (or .muted) on this button. */
+
+video::-webkit-media-controls-mute-button,
+audio::-webkit-media-controls-mute-button {
+    width: 36px;
+    min-width: 36px;
+    flex: 0 0 36px;
+    background-size: 22px auto;
+    /* Default = full volume; overridden by the level classes below. */
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 15" fill="white"><path d="M18.722449,14.8400398 C18.9990306,15.0268816 19.3653061,14.9521418 19.5820408,14.6457285 C20.9646429,12.6950918 21.7493878,10.1689785 21.7493878,7.50087649 C21.7493878,4.83277445 20.9421429,2.31413669 19.5820408,0.356024448 C19.3653061,0.0421264886 18.9990306,-0.0326133073 18.722449,0.161713223 C18.4385204,0.363493836 18.3936735,0.729708121 18.6104082,1.04360608 C19.8136224,2.81487649 20.5610204,5.08687139 20.5610204,7.50087649 C20.5610204,9.91488159 19.8436224,12.2242494 18.6104082,13.9581454 C18.3936735,14.2720418 18.4385204,14.6382591 18.722449,14.8400398 Z M8.6330051,14.361725 C9.14121429,14.361725 9.50742857,13.9880413 9.50742857,13.487303 L9.50742857,1.56676935 C9.50742857,1.06602955 9.14121429,0.654968325 8.61806633,0.654968325 C8.25185204,0.654968325 8.00522449,0.811917305 7.60911735,1.18560098 L4.29826531,4.30214179 C4.24594898,4.34697343 4.18616327,4.3693969 4.11142347,4.3693969 L1.87679082,4.3693969 C0.822994898,4.3693969 0.255,4.94487649 0.255,6.0733969 L0.255,8.96571833 C0.255,10.0867693 0.822994898,10.6622489 1.87679082,10.6622489 L4.11142347,10.6622489 C4.18616327,10.6622489 4.24594898,10.6846724 4.29826531,10.729504 L7.60911735,13.8759347 C7.96784694,14.2122515 8.26680612,14.361725 8.6330051,14.361725 Z M15.7106633,12.7997235 C16.0020918,12.9940397 16.3608673,12.9193026 16.570102,12.6203551 C17.5565816,11.2451979 18.1320918,9.41414179 18.1320918,7.50087649 C18.1320918,5.58014179 17.5715816,3.74160098 16.570102,2.37392241 C16.3533673,2.08244792 16.0020918,2.00770812 15.7106633,2.20203465 C15.4265816,2.39634588 15.3817347,2.76256016 15.6059694,3.08392751 C16.4205612,4.27971833 16.9288776,5.84919282 16.9288776,7.50087649 C16.9288776,9.15256016 16.4280612,10.7369887 15.6059694,11.9178285 C15.3892347,12.2391959 15.4265816,12.6054071 15.7106633,12.7997235 Z M12.7285867,10.7818204 C12.982699,10.9611928 13.3489133,10.9088765 13.565648,10.6099326 C14.1485204,9.82518771 14.4997959,8.67424384 14.4997959,7.50087649 C14.4997959,6.32750914 14.1485204,5.18403465 13.565648,4.39182037 C13.3489133,4.09287649 12.9901684,4.04056016 12.7285867,4.21244792 C12.4072194,4.4366673 12.3623878,4.81782037 12.6015459,5.13918771 C13.0350153,5.72213669 13.2965969,6.61149894 13.2965969,7.50087649 C13.2965969,8.39023873 13.0200612,9.27961628 12.5940612,9.87003465 C12.3698571,10.191402 12.4072194,10.5576163 12.7285867,10.7818204 Z"/></svg>');
+}
+
+video::-webkit-media-controls-mute-button.volume-level-0,
+audio::-webkit-media-controls-mute-button.volume-level-0,
+video::-webkit-media-controls-mute-button.muted,
+audio::-webkit-media-controls-mute-button.muted {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 15" fill="white"><path d="M14.7046,1.01559474 C14.7046,0.499042105 14.3191158,0.075 13.7794316,0.075 C13.4016526,0.075 13.1472368,0.236905263 12.7386211,0.622389474 L9.56992632,3.61375263 C9.52367895,3.66001579 9.47741579,3.69085263 9.42344737,3.70627895 L9.10734211,3.72168947 L14.7046,9.31894737 L14.7046,1.01559474 Z M17.1794105,14.7542842 C17.4184158,14.9855684 17.7961789,14.9855684 18.0196947,14.7542842 C18.2510105,14.5152789 18.2587474,14.1452147 18.0196947,13.9139242 L4.82075263,0.714915789 C4.58946842,0.483615789 4.20398421,0.483615789 3.97268421,0.714915789 C3.74910526,0.938494737 3.74910526,1.33168421 3.97268421,1.55526316 L17.1794105,14.7542842 Z M6.83297895,10.3983 L9.13047368,10.3983 C9.20757368,10.3983 9.27696842,10.4214316 9.32321579,10.4676789 L12.7386211,13.7134705 C13.1086789,14.0604079 13.4170789,14.2146016 13.7948421,14.2146016 C14.1494895,14.2146016 14.4347579,14.0295695 14.5735316,13.7597289 C14.6043684,13.6903421 14.6352053,13.6132453 14.6583368,13.5284384 L5.54545789,4.41557368 C5.29104211,4.69312105 5.15997368,5.11714737 5.15997368,5.66453684 L5.15997368,8.64819474 C5.15997368,9.80464737 5.74592105,10.3983 6.83297895,10.3983 Z"/></svg>');
+}
+
+video::-webkit-media-controls-mute-button.volume-level-1,
+audio::-webkit-media-controls-mute-button.volume-level-1 {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 15" fill="white"><path d="M12.3677167,14.960135 C12.9211,14.960135 13.3198667,14.553235 13.3198667,14.0079867 L13.3198667,1.02785 C13.3198667,0.4826 12.9211,0.035 12.35145,0.035 C11.9526833,0.035 11.6841333,0.2059 11.2528167,0.6128 L7.64766667,4.00636667 C7.5907,4.05518333 7.5256,4.0796 7.44421667,4.0796 L5.01095,4.0796 C3.86348333,4.0796 3.245,4.70623333 3.245,5.93506667 L3.245,9.08448333 C3.245,10.3051833 3.86348333,10.9318167 5.01095,10.9318167 L7.44421667,10.9318167 C7.5256,10.9318167 7.5907,10.9562333 7.64766667,11.00505 L11.2528167,14.4311633 C11.6434333,14.797375 11.9689667,14.960135 12.3677167,14.960135 Z M16.82735,11.0620167 C17.10405,11.2573333 17.5028167,11.2003667 17.7388167,10.87485 C18.3735,10.02035 18.756,8.7671 18.756,7.48943333 C18.756,6.21176667 18.3735,4.96665 17.7388167,4.10401667 C17.5028167,3.7785 17.1121833,3.72153333 16.82735,3.9087 C16.4774167,4.15285 16.4286,4.56788333 16.6890167,4.91781667 C17.1610167,5.55258333 17.44585,6.521 17.44585,7.48943333 C17.44585,8.45785 17.1447333,9.42628333 16.6808667,10.0691833 C16.4367333,10.4191167 16.4774167,10.8178833 16.82735,11.0620167 Z"/></svg>');
+}
+
+video::-webkit-media-controls-mute-button.volume-level-2,
+audio::-webkit-media-controls-mute-button.volume-level-2 {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 15" fill="white"><path d="M10.3877167,14.960135 C10.9411,14.960135 11.3398667,14.553235 11.3398667,14.0079867 L11.3398667,1.02785 C11.3398667,0.4826 10.9411,0.035 10.37145,0.035 C9.97268333,0.035 9.70413333,0.2059 9.27281667,0.6128 L5.66766667,4.00636667 C5.6107,4.05518333 5.5456,4.0796 5.46421667,4.0796 L3.03095,4.0796 C1.88348333,4.0796 1.265,4.70623333 1.265,5.93506667 L1.265,9.08448333 C1.265,10.3051833 1.88348333,10.9318167 3.03095,10.9318167 L5.46421667,10.9318167 C5.5456,10.9318167 5.6107,10.9562333 5.66766667,11.00505 L9.27281667,14.4311633 C9.66343333,14.797375 9.98896667,14.960135 10.3877167,14.960135 Z M18.0945,13.259289 C18.4118333,13.4708777 18.8025,13.3894973 19.0303333,13.0639767 C20.1045,11.5665833 20.7311667,9.57276667 20.7311667,7.48943333 C20.7311667,5.39796667 20.1208333,3.396 19.0303333,1.90675 C18.7943333,1.58936667 18.4118333,1.50798333 18.0945,1.71958333 C17.7851667,1.93116667 17.7363333,2.32993333 17.9805,2.67986667 C18.8675,3.98195 19.421,5.69093333 19.421,7.48943333 C19.421,9.28793333 18.8756667,11.0132 17.9805,12.2990033 C17.7445,12.6489367 17.7851667,13.0477 18.0945,13.259289 Z M14.84735,11.0620167 C15.12405,11.2573333 15.5228167,11.2003667 15.7588167,10.87485 C16.3935,10.02035 16.776,8.7671 16.776,7.48943333 C16.776,6.21176667 16.3935,4.96665 15.7588167,4.10401667 C15.5228167,3.7785 15.1321833,3.72153333 14.84735,3.9087 C14.4974167,4.15285 14.4486,4.56788333 14.7090167,4.91781667 C15.1810167,5.55258333 15.46585,6.521 15.46585,7.48943333 C15.46585,8.45785 15.1647333,9.42628333 14.7008667,10.0691833 C14.4567333,10.4191167 14.4974167,10.8178833 14.84735,11.0620167 Z"/></svg>');
+}
+
+video::-webkit-media-controls-mute-button.volume-level-3,
+audio::-webkit-media-controls-mute-button.volume-level-3 {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 15" fill="white"><path d="M18.722449,14.8400398 C18.9990306,15.0268816 19.3653061,14.9521418 19.5820408,14.6457285 C20.9646429,12.6950918 21.7493878,10.1689785 21.7493878,7.50087649 C21.7493878,4.83277445 20.9421429,2.31413669 19.5820408,0.356024448 C19.3653061,0.0421264886 18.9990306,-0.0326133073 18.722449,0.161713223 C18.4385204,0.363493836 18.3936735,0.729708121 18.6104082,1.04360608 C19.8136224,2.81487649 20.5610204,5.08687139 20.5610204,7.50087649 C20.5610204,9.91488159 19.8436224,12.2242494 18.6104082,13.9581454 C18.3936735,14.2720418 18.4385204,14.6382591 18.722449,14.8400398 Z M8.6330051,14.361725 C9.14121429,14.361725 9.50742857,13.9880413 9.50742857,13.487303 L9.50742857,1.56676935 C9.50742857,1.06602955 9.14121429,0.654968325 8.61806633,0.654968325 C8.25185204,0.654968325 8.00522449,0.811917305 7.60911735,1.18560098 L4.29826531,4.30214179 C4.24594898,4.34697343 4.18616327,4.3693969 4.11142347,4.3693969 L1.87679082,4.3693969 C0.822994898,4.3693969 0.255,4.94487649 0.255,6.0733969 L0.255,8.96571833 C0.255,10.0867693 0.822994898,10.6622489 1.87679082,10.6622489 L4.11142347,10.6622489 C4.18616327,10.6622489 4.24594898,10.6846724 4.29826531,10.729504 L7.60911735,13.8759347 C7.96784694,14.2122515 8.26680612,14.361725 8.6330051,14.361725 Z M15.7106633,12.7997235 C16.0020918,12.9940397 16.3608673,12.9193026 16.570102,12.6203551 C17.5565816,11.2451979 18.1320918,9.41414179 18.1320918,7.50087649 C18.1320918,5.58014179 17.5715816,3.74160098 16.570102,2.37392241 C16.3533673,2.08244792 16.0020918,2.00770812 15.7106633,2.20203465 C15.4265816,2.39634588 15.3817347,2.76256016 15.6059694,3.08392751 C16.4205612,4.27971833 16.9288776,5.84919282 16.9288776,7.50087649 C16.9288776,9.15256016 16.4280612,10.7369887 15.6059694,11.9178285 C15.3892347,12.2391959 15.4265816,12.6054071 15.7106633,12.7997235 Z M12.7285867,10.7818204 C12.982699,10.9611928 13.3489133,10.9088765 13.565648,10.6099326 C14.1485204,9.82518771 14.4997959,8.67424384 14.4997959,7.50087649 C14.4997959,6.32750914 14.1485204,5.18403465 13.565648,4.39182037 C13.3489133,4.09287649 12.9901684,4.04056016 12.7285867,4.21244792 C12.4072194,4.4366673 12.3623878,4.81782037 12.6015459,5.13918771 C13.0350153,5.72213669 13.2965969,6.61149894 13.2965969,7.50087649 C13.2965969,8.39023873 13.0200612,9.27961628 12.5940612,9.87003465 C12.3698571,10.191402 12.4072194,10.5576163 12.7285867,10.7818204 Z"/></svg>');
+}
+
+/* ---------- Captions (closed captions toggle) ---------- */
+/* The captions button is force-hidden by default: it has no content to
+ * select until the media exposes text tracks. Styling stays present so it
+ * looks right if text tracks become available. */
+
+video::-webkit-media-controls-toggle-closed-captions-button,
+audio::-webkit-media-controls-toggle-closed-captions-button {
+    display: none !important;
+    background-size: 18px auto;
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 13" fill="white"><path d="M4.97,12.94 C5.27,12.94 5.48,12.77 5.86,12.44 L8.01,10.53 L12.01,10.53 C13.86,10.53 14.86,9.50 14.86,7.68 L14.86,2.91 C14.86,1.09 13.86,0.06 12.01,0.06 L3.99,0.06 C2.14,0.06 1.14,1.08 1.14,2.91 L1.14,7.68 C1.14,9.51 2.14,10.53 3.99,10.53 L4.29,10.53 L4.29,12.15 C4.29,12.62 4.53,12.94 4.97,12.94 Z M5.22,11.80 L5.22,9.99 C5.22,9.66 5.09,9.53 4.76,9.53 L3.99,9.53 C2.73,9.53 2.14,8.88 2.14,7.67 L2.14,2.91 C2.14,1.70 2.73,1.06 3.99,1.06 L12.01,1.06 C13.26,1.06 13.85,1.70 13.85,2.91 L13.85,7.67 C13.85,8.88 13.26,9.53 12.01,9.53 L7.97,9.53 C7.62,9.53 7.45,9.58 7.21,9.82 L5.22,11.80 Z M4.10,6.15 L6.67,6.15 C6.87,6.15 7.03,5.99 7.03,5.79 C7.03,5.59 6.87,5.42 6.67,5.42 L4.10,5.42 C3.90,5.42 3.75,5.59 3.75,5.79 C3.75,5.99 3.90,6.15 4.10,6.15 Z M7.95,6.15 L11.98,6.15 C12.18,6.15 12.34,5.99 12.34,5.79 C12.34,5.59 12.18,5.42 11.98,5.42 L7.95,5.42 C7.76,5.42 7.59,5.59 7.59,5.79 C7.59,5.99 7.76,6.15 7.95,6.15 Z M4.10,7.78 L5.16,7.78 C5.36,7.78 5.51,7.62 5.51,7.42 C5.51,7.22 5.36,7.05 5.16,7.05 L4.10,7.05 C3.90,7.05 3.75,7.22 3.75,7.42 C3.75,7.62 3.90,7.78 4.10,7.78 Z M6.44,7.78 L9.57,7.78 C9.77,7.78 9.92,7.62 9.92,7.42 C9.92,7.22 9.77,7.05 9.57,7.05 L6.44,7.05 C6.24,7.05 6.09,7.22 6.09,7.42 C6.09,7.62 6.24,7.78 6.44,7.78 Z M10.85,7.78 L11.98,7.78 C12.18,7.78 12.34,7.62 12.34,7.42 C12.34,7.22 12.18,7.05 11.98,7.05 L10.85,7.05 C10.65,7.05 10.49,7.22 10.49,7.42 C10.49,7.62 10.65,7.78 10.85,7.78 Z"/></svg>');
+    margin-right: 2px;
+}
+
+video::-webkit-media-controls-closed-captions-container,
+audio::-webkit-media-controls-closed-captions-container {
+    position: absolute;
+    display: block;
+    right: 44px;
+    bottom: 60px;
+    max-width: calc(100% - 60px);
+    max-height: calc(100% - 70px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    background-color: rgba(18, 18, 18, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 6px;
+    cursor: default;
+    z-index: 3;
+    text-align: initial;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+video::-webkit-media-controls-closed-captions-container .list,
+audio::-webkit-media-controls-closed-captions-container .list {
+    display: block;
+    -webkit-user-select: none;
+}
+
+video::-webkit-media-controls-closed-captions-container h3,
+audio::-webkit-media-controls-closed-captions-container h3 {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.6);
+    text-shadow: none;
+    margin-inline-start: 14px;
+    padding: 8px 0 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+video::-webkit-media-controls-closed-captions-container ul,
+audio::-webkit-media-controls-closed-captions-container ul {
+    list-style-type: none;
+    margin: 0 0 8px 0;
+    padding: 0;
+}
+
+video::-webkit-media-controls-closed-captions-container li,
+audio::-webkit-media-controls-closed-captions-container li {
+    position: relative;
+    color: white;
+    text-shadow: none;
+    margin: 0;
+    padding: 6px 28px;
+    font-size: 13px;
+    box-sizing: border-box;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+video::-webkit-media-controls-closed-captions-container li:hover,
+audio::-webkit-media-controls-closed-captions-container li:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+video::-webkit-media-controls-closed-captions-container li:focus,
+audio::-webkit-media-controls-closed-captions-container li:focus {
+    outline: 0;
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+video::-webkit-media-controls-closed-captions-container li .checkmark-container,
+audio::-webkit-media-controls-closed-captions-container li .checkmark-container {
+    display: none;
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    width: 1.1em;
+    height: 1.1em;
+}
+
+video::-webkit-media-controls-closed-captions-container li.selected .checkmark-container,
+audio::-webkit-media-controls-closed-captions-container li.selected .checkmark-container {
+    display: inline-block;
+    content: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" fill="white"><polygon points="252.301,4.477 126.667,194.104 43.358,108.3 6.868,161.408 132.515,290.814 297.732,49.926"/></svg>');
+}
+
+/* ---------- Picture-in-Picture (rendered only when supported) ---------- */
+/* The button stays hidden until video.webkitSupportsPresentationMode reports
+ * picture-in-picture support. This neutral rule is a styling placeholder. */
+
+video::-webkit-media-controls-panel .picture-in-picture-button {
+    width: 36px;
+    min-width: 36px;
+    background-size: 20px auto;
+    background-image: none;
+}
+
+/* ---------- Fullscreen ---------- */
+
+video::-webkit-media-controls-fullscreen-button,
+audio::-webkit-media-controls-fullscreen-button {
+    background-size: 18px auto;
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 15 15" fill="white"><path d="M0.79,6.37 C1.20,6.37 1.50,6.06 1.50,5.64 L1.50,4.99 L1.35,2.27 L3.39,4.43 L5.79,6.84 C5.93,6.98 6.10,7.05 6.29,7.05 C6.73,7.05 7.06,6.76 7.06,6.32 C7.06,6.11 6.99,5.92 6.85,5.78 L4.44,3.38 L2.28,1.34 L5.01,1.49 L5.65,1.49 C6.07,1.49 6.39,1.20 6.39,0.78 C6.39,0.36 6.07,0.07 5.65,0.07 L1.33,0.07 C0.53,0.07 0.08,0.52 0.08,1.32 L0.08,5.64 C0.08,6.05 0.38,6.37 0.79,6.37 Z M9.34,14.93 L13.66,14.93 C14.46,14.93 14.93,14.47 14.93,13.68 L14.93,9.35 C14.93,8.95 14.62,8.63 14.20,8.63 C13.80,8.63 13.49,8.94 13.49,9.35 L13.49,10.01 L13.66,12.73 L11.60,10.57 L9.21,8.15 C9.07,8.01 8.90,7.95 8.71,7.95 C8.27,7.95 7.94,8.24 7.94,8.67 C7.94,8.89 8.01,9.07 8.16,9.21 L10.55,11.61 L12.72,13.66 L9.99,13.51 L9.34,13.51 C8.93,13.51 8.61,13.79 8.61,14.21 C8.61,14.64 8.93,14.93 9.34,14.93 Z"/></svg>');
+    margin-left: 2px;
+}
+
+video::-webkit-media-controls-fullscreen-button.exit,
+audio::-webkit-media-controls-fullscreen-button.exit {
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="white"><path d="M1.66,7.20 L6.09,7.20 C6.90,7.20 7.37,6.72 7.37,5.90 L7.37,1.49 C7.37,1.07 7.06,0.75 6.64,0.75 C6.22,0.75 5.91,1.07 5.91,1.49 L5.91,2.16 L6.08,4.94 L3.98,2.73 L1.53,0.26 C1.39,0.12 1.21,0.05 1.02,0.05 C0.56,0.05 0.23,0.35 0.23,0.79 C0.23,1.00 0.31,1.20 0.45,1.34 L2.91,3.80 L5.12,5.90 L2.33,5.74 L1.66,5.74 C1.24,5.74 0.92,6.03 0.92,6.46 C0.92,6.88 1.23,7.20 1.66,7.20 Z M9.31,15.29 C9.73,15.29 10.04,14.98 10.04,14.55 L10.04,13.79 L9.87,11.01 L11.97,13.22 L14.48,15.74 C14.61,15.89 14.79,15.96 14.99,15.96 C15.43,15.96 15.77,15.65 15.77,15.21 C15.77,15.00 15.70,14.80 15.55,14.66 L13.04,12.15 L10.82,10.05 L13.61,10.21 L14.37,10.21 C14.79,10.21 15.12,9.91 15.12,9.49 C15.12,9.06 14.80,8.76 14.37,8.76 L9.86,8.76 C9.05,8.76 8.58,9.23 8.58,10.04 L8.58,14.55 C8.58,14.97 8.88,15.29 9.31,15.29 Z"/></svg>');
+}
+
+/* ---------- Status display (loading/error/live text) ---------- */
+
+video::-webkit-media-controls-status-display,
+audio::-webkit-media-controls-status-display {
+    cursor: default;
+    overflow: hidden;
+    color: white;
+    opacity: 0.75;
+    letter-spacing: normal;
+    word-spacing: normal;
+    line-height: 1;
+    text-transform: none;
+    text-align: center;
+    padding: 0 12px;
+    flex: 1 1 0;
+    font-size: 13px;
+    font-weight: 500;
+    z-index: 1;
+}
+
+video::-webkit-media-controls-status-display:empty,
+audio::-webkit-media-controls-status-display:empty {
+    display: none;
+}
+
+/* ---------- Inline playback placeholder (PiP fallback / airplay target placard) ---------- */
+/* Not shown by default; the rules are kept minimal. */
+
+video::-webkit-media-controls-wireless-playback-status,
+audio::-webkit-media-controls-wireless-playback-status,
+video::-webkit-media-controls-wireless-playback-picker-button,
+audio::-webkit-media-controls-wireless-playback-picker-button {
+    display: none;
+}
+
+/* ---------- Fullscreen layout tweaks ---------- */
+/* We do not re-center a separate panel in fullscreen; the inline layout
+ * scales cleanly. Only the opacity-during-transition rule is kept. */
+
+video:-webkit-animating-full-screen-transition::-webkit-media-controls-panel {
+    opacity: 0 !important;
+    transition: opacity 0 !important;
+}
+
+/* ---------- Dropped / hidden utility classes ---------- */
+
+video::-webkit-media-controls-panel .hidden,
+audio::-webkit-media-controls-panel .hidden,
+video::-webkit-media-controls-panel .dropped,
+audio::-webkit-media-controls-panel .dropped {
+    display: none !important;
+}
+
+/* Defensive: buttons that carry the `hidden` class at any level must stay hidden
+ * regardless of the cascade (the classic CSS's `display: block` button rule has
+ * equivalent specificity and could otherwise win in some orderings). */
+video::-webkit-media-controls-panel button.hidden,
+audio::-webkit-media-controls-panel button.hidden {
+    display: none !important;
+}
+
+/* Time display clones used by updateLayoutForDisplayedWidth to measure text. */
+::-webkit-media-controls-current-time-display.clone,
+::-webkit-media-controls-time-remaining-display.clone {
+    position: absolute;
+    display: inline;
+    top: 100%;
+    visibility: hidden;
+}

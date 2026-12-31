@@ -37,6 +37,9 @@ void function AddOnTetherCallback( void functionref( entity, entity ) callback )
 
 void function AddTitanTether( entity owner, entity startEnt, entity endEnt, array<entity> tetherEnts, entity anchor, entity tetherEndEntForPlayer, entity tetherEndEntForOthers, bool isExplosiveTether )
 {
+	if ( !IsValid( owner ) || !IsValid( startEnt ) || !IsValid( endEnt ) )
+		return
+
 	//Run callbacks for tether trap activation.
 	foreach ( callback in file.onTetherCallbacks )
 	{
@@ -53,14 +56,22 @@ void function AddTitanTether( entity owner, entity startEnt, entity endEnt, arra
 
 	if ( endEnt.IsTitan() || IsSuperSpectre( endEnt ) )
 	{
+		entity tetherTarget = endEnt
+		if ( endEnt.IsTitan() )
+		{
+			entity soul = endEnt.GetTitanSoul()
+			if ( !IsValid( soul ) )
+				return
+			tetherTarget = soul
+		}
+
 		tetherData.codeTetherID = endEnt.AddTether( startEnt.GetOrigin() )
 		if ( owner.IsPlayer() )
 			EmitSoundOnEntityExceptToPlayer( startEnt, owner, "Wpn_TetherTrap_PopOpen_3p" )//Spring Sound
 		else
 			EmitSoundOnEntity( startEnt, "Wpn_TetherTrap_PopOpen_3p" )//Spring Sound
 
-		if ( endEnt.IsTitan() )
-			endEnt = endEnt.GetTitanSoul()
+		endEnt = tetherTarget
 	}
 
 	tetherData.endpointEnts[0] = startEnt
@@ -141,7 +152,7 @@ void function TitanTether_Remove( TetherData tetherData )
 		if ( IsSoul( endEnt ) )
 			endEnt = endEnt.GetTitan()
 
-		if ( endEnt.IsValidTetherID( tetherData.codeTetherID ) )
+		if ( IsValid( endEnt ) && endEnt.IsValidTetherID( tetherData.codeTetherID ) )
 			endEnt.RemoveTether( tetherData.codeTetherID )
 	}
 
@@ -283,6 +294,9 @@ void function CodeCallback_OnTetherRemove( entity guy, int tetherID )
 	}
 
 	removingTether = false
+	#if SERVER && MP
+		CombatLog_OnTetherRemoved( guy )
+	#endif
 }
 
 TetherData function GetTetherDataForCodeID( int codeTetherID )
@@ -300,8 +314,16 @@ void function CodeCallback_OnTetherDamageMilestone( entity guy, int tetherID, in
 {
 	float healthFrac = 1.0 - health / 1000.0
 
-	TetherData tetherData = GetTetherDataForCodeID( tetherID )
-
-	vector ang = tetherData.endEntForPlayer.GetLocalAngles()
-	tetherData.endEntForPlayer.SetLocalAngles( < healthFrac * 45, ang.y, ang.z> )
+	foreach ( TetherData tetherData in file.activeTitanTethers )
+	{
+		if ( tetherData.codeTetherID == tetherID )
+		{
+			if ( IsValid( tetherData.endEntForPlayer ) )
+			{
+				vector ang = tetherData.endEntForPlayer.GetLocalAngles()
+				tetherData.endEntForPlayer.SetLocalAngles( < healthFrac * 45, ang.y, ang.z> )
+			}
+			return
+		}
+	}
 }

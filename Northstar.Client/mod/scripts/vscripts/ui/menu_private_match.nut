@@ -144,7 +144,17 @@ asset function GetMapImageForMapName( string mapName )
 {
 	if ( mapName in mapImages )
 		return mapImages[mapName]
-		
+
+	if ( mapName.len() == 0 )
+		return $""
+
+	for ( int i = 0; i < mapName.len(); i++ )
+	{
+		var c = mapName[ i ]
+		if ( !( ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' ) )
+			return $""
+	}
+
 	// no way to convert string => asset for dynamic stuff so
 	// pain
 	return expect asset ( compilestring( "return $\"loadscreens/" + mapName + "_lobby\"" )() )
@@ -651,7 +661,13 @@ function UpdateLobby()
 						if ( setting.playlistVar == varName )
 						{
 							if ( setting.isEnumSetting )
-								playlistOverridesDesc += Localize( setting.localizedName ) + ": `2" + Localize( setting.enumNames[ setting.enumValues.find( expect string ( GetCurrentPlaylistVar( varName ) ) ) ] ) + "`0\n"
+							{
+								int idx = setting.enumValues.find( expect string ( GetCurrentPlaylistVar( varName ) ) )
+								if ( idx >= 0 && idx < setting.enumNames.len() )
+									playlistOverridesDesc += Localize( setting.localizedName ) + ": `2" + Localize( setting.enumNames[ idx ] ) + "`0\n"
+								else
+									playlistOverridesDesc += Localize( setting.localizedName ) + ": `2" + GetCurrentPlaylistVar( varName ) + "`0\n"
+							}
 							else
 								playlistOverridesDesc += Localize( setting.localizedName ) + ": `2" + GetCurrentPlaylistVar( varName ) + "`0\n"
 							

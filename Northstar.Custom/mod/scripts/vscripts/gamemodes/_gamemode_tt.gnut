@@ -23,6 +23,8 @@ void function OnEnterPlaying()
 void function DropRandomTitan()
 {	
 	array<entity> players = GetPlayerArray()
+	if ( players.len() == 0 )
+		return
 	
 	if ( players.len() == 1 )
 		file.lastPlayerDropped = null // don't wanna loop forever if only 1 player
@@ -37,6 +39,10 @@ void function DropRandomTitan()
 
 void function DropTitanForPlayer( entity player, float delay )
 {
+	if ( !IsValid( player ) )
+		return
+
+	player.EndSignal( "OnDestroy" )
 	wait delay
 
 	file.lastPlayerDropped = player
@@ -48,7 +54,7 @@ void function AttemptToDropTitanForKill( entity victim, entity attacker, var dam
 	if ( !victim.IsTitan() )
 		return
 
-	if ( !attacker.IsPlayer() || victim == attacker )
+	if ( !IsValid( attacker ) || !attacker.IsPlayer() || victim == attacker )
 		thread DropRandomTitan()
 	else
 		thread DropTitanForPlayer( attacker, 2.0 )
@@ -58,7 +64,7 @@ void function OnPlayerKilled( entity victim, entity attacker, var damageInfo )
 {
 	if ( victim.IsTitan() )
 		AttemptToDropTitanForKill( victim, attacker, damageInfo )
-	else if ( attacker.IsTitan() )
+	else if ( IsValid( attacker ) && attacker.IsTitan() )
 	{
 		AddTeamScore( attacker.GetTeam(), 1 )
 	}

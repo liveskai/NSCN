@@ -83,7 +83,10 @@ void function NSHandleSuccessfulHttpRequest( int handle, int statusCode, string 
 		return
 	}
 
-	if ( pendingCallbacks[ handle ].onSuccess != null )
+	HttpRequestCallbacks callbacks = pendingCallbacks[ handle ]
+	delete pendingCallbacks[ handle ]
+
+	if ( callbacks.onSuccess != null )
 	{
 		HttpRequestResponse response
 		response.statusCode = statusCode
@@ -116,10 +119,8 @@ void function NSHandleSuccessfulHttpRequest( int handle, int statusCode, string 
 			}
 		}
 
-		pendingCallbacks[ handle ].onSuccess( response )
+		callbacks.onSuccess( response )
 	}
-
-	delete pendingCallbacks[ handle ]
 }
 
 /**
@@ -133,16 +134,17 @@ void function NSHandleFailedHttpRequest( int handle, int errorCode, string error
 {
 	if ( handle in pendingCallbacks )
 	{
-		if ( pendingCallbacks[ handle ].onFailure != null )
+		HttpRequestCallbacks callbacks = pendingCallbacks[ handle ]
+		delete pendingCallbacks[ handle ]
+
+		if ( callbacks.onFailure != null )
 		{
 			HttpRequestFailure failure
 			failure.errorCode = errorCode
 			failure.errorMessage = errorMessage
 
-			pendingCallbacks[ handle ].onFailure( failure )
+			callbacks.onFailure( failure )
 		}
-
-		delete pendingCallbacks[ handle ]
 	}
 }
 

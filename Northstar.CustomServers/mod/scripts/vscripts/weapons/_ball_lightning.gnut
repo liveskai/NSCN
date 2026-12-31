@@ -48,6 +48,9 @@ function AttachBallLightning( entity weapon, entity projectile )
 	}
 
 
+	if ( !IsValid( owner ) )
+		return
+
 	entity ball = CreateBallLightning( owner, damageSourceId, projectile.GetOrigin(), projectile.GetAngles() )
 	ball.SetParent( projectile )
 	projectile.s.ballLightning <- ball
@@ -74,8 +77,11 @@ entity function AttachBallLightningToProp( entity prop, entity owner, int damage
 entity function CreateBallLightning( entity owner, int damageSourceId, vector origin, vector angles )
 {
 	entity ballLightning = CreateScriptMover( origin, angles )
-	ballLightning.SetOwner( owner )
-	SetTeam( ballLightning, owner.GetTeam() )
+	if ( IsValid( owner ) )
+	{
+		ballLightning.SetOwner( owner )
+		SetTeam( ballLightning, owner.GetTeam() )
+	}
 
 	thread BallLightningThink( ballLightning, damageSourceId )
 	return ballLightning
@@ -109,6 +115,8 @@ void function OnBallLightningDamage( entity victim, var damageInfo )
 	// }
 
 	entity ballLightning = DamageInfo_GetInflictor( damageInfo )
+	if ( !IsValid( ballLightning ) )
+		return
 
 	if ( victim == ballLightning )
 		return

@@ -72,7 +72,7 @@ void function ModeButton_GetFocus( var button )
 
 	array<string> modesArray = GetPrivateMatchModes()
 
-	if ( modeId > modesArray.len() )
+	if ( modeId < 0 || modeId >= modesArray.len() )
 		return
 
 	string modeName = modesArray[modeId]
@@ -102,12 +102,19 @@ void function ModeButton_Click( var button )
 	int modeID = int( Hud_GetScriptID( button ) ) + ( file.currentModePage * MODES_PER_PAGE )
 
 	array<string> modesArray = GetPrivateMatchModes()
+	if ( modeID < 0 || modeID >= modesArray.len() )
+		return
+
 	string modeName = modesArray[ modeID ]
 
 	// on modded servers set us to the first map for that mode automatically
 	// need this for coliseum mainly which is literally impossible to select without this
-	if ( !PrivateMatch_IsValidMapModeCombo( PrivateMatch_GetSelectedMap(), modesArray[ modeID ] ) )
-		ClientCommand( "SetCustomMap " + GetPrivateMatchMapsForMode( modeName )[ 0 ] )
+	if ( !PrivateMatch_IsValidMapModeCombo( PrivateMatch_GetSelectedMap(), modeName ) )
+	{
+		array<string> maps = GetPrivateMatchMapsForMode( modeName )
+		if ( maps.len() > 0 )
+			ClientCommand( "SetCustomMap " + maps[ 0 ] )
+	}
 		
 	// set it
 	ClientCommand( "PrivateMatchSetMode " + modeName )

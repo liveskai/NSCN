@@ -3149,6 +3149,14 @@ void function SetTeam( entity ent, int team )
 		if ( ent.IsPlayer() )
 		{
 			ent.Code_SetTeam( team )
+			#if MP
+				if ( !ent.IsBot() && !( GetConVarBool( "ns_allow_spectators" ) && IsPrivateMatchSpectator( ent ) ) )
+				{
+					string uid = ent.GetUID()
+					if ( uid != "" )
+						NSSetMatchmakingPlayerTeam( uid, team )
+				}
+			#endif
 		}
 		else if ( ent.IsNPC() )
 		{

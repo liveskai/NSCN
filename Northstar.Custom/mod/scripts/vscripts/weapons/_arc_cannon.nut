@@ -419,8 +419,11 @@ function FireArcNoTargets( entity weapon, WeaponPrimaryAttackParams attackParams
                 if ( vortexWeapon.GetWeaponClassName() == "mp_titanweapon_vortex_shield_ion" )
                 {
                     entity owner = vortexWeapon.GetWeaponOwner()
-                    int totalEnergy = owner.GetSharedEnergyTotal()
-                    owner.TakeSharedEnergy( int( float( totalEnergy ) * amount ) )
+                    if ( IsValid( owner ) )
+                    {
+                        int totalEnergy = owner.GetSharedEnergyTotal()
+                        owner.TakeSharedEnergy( int( float( totalEnergy ) * amount ) )
+                    }
                 }
                 else
                 {
@@ -433,6 +436,10 @@ function FireArcNoTargets( entity weapon, WeaponPrimaryAttackParams attackParams
 				// do damage to vortex_sphere entities that isn't the titan "vortex shield"
 				local damageNear = weapon.GetWeaponInfoFileKeyField( "damage_near_value" )
 				local damage = damageNear * GraphCapped( chargeFrac, 0, 1, 0.0, 1.0 ) * 10 // do more damage the more charged the weapon is.
+				#if MP
+					if ( CombatLog_IsEnabled() )
+						CombatLog_OnBarrierDamage( vortexHit.vortex, player, float( damage ), weapon.GetWeaponClassName(), weapon.GetDamageSourceID(), vortexHit.hitPos, "barrier_beam" )
+				#endif
 				VortexSphereDrainHealthForDamage( vortexHit.vortex, damage )
                 if ( IsValid( player ) && player.IsPlayer() )
 				    player.NotifyDidDamage( vortexHit.vortex, 0, vortexHit.hitPos, 0, damage, DF_NO_HITBEEP, 0, null, 0 )
@@ -597,21 +604,43 @@ function ZapTarget( zapInfo, target, beamStartPos, beamEndPos, chainNum = 1 )
 		{
 			bool hasFastPacitor = false
 			bool noArcing = false
+			float critScale = 1.0
 
-			entity weapon = expect entity( zapInfo.weapon )
-			hasFastPacitor = weapon.GetWeaponInfoFileKeyField( "push_apart" ) != null && weapon.GetWeaponInfoFileKeyField( "push_apart" ) == 1
-			noArcing = weapon.GetWeaponInfoFileKeyField( "no_arcing" ) != null && weapon.GetWeaponInfoFileKeyField( "no_arcing" ) == 1
-			float critScale = weapon.GetWeaponSettingFloat( eWeaponVar.critical_hit_damage_scale )
+			if ( IsValid( zapInfo.weapon ) )
+			{
+				entity weapon = expect entity( zapInfo.weapon )
+				hasFastPacitor = weapon.GetWeaponInfoFileKeyField( "push_apart" ) != null && weapon.GetWeaponInfoFileKeyField( "push_apart" ) == 1
+				noArcing = weapon.GetWeaponInfoFileKeyField( "no_arcing" ) != null && weapon.GetWeaponInfoFileKeyField( "no_arcing" ) == 1
+				critScale = weapon.GetWeaponSettingFloat( eWeaponVar.critical_hit_damage_scale )
+			}
 
 			if ( target.GetArmorType() == ARMOR_TYPE_HEAVY )
 			{
-				damageMin = weapon.GetWeaponSettingInt( damageFarValueTitanArmor )
-				damageMax = weapon.GetWeaponSettingInt( damageNearValueTitanArmor )
+				if ( IsValid( zapInfo.weapon ) )
+				{
+					entity weapon = expect entity( zapInfo.weapon )
+					damageMin = weapon.GetWeaponSettingInt( damageFarValueTitanArmor )
+					damageMax = weapon.GetWeaponSettingInt( damageNearValueTitanArmor )
+				}
+				else
+				{
+					damageMin = 100
+					damageMax = zapInfo.player.IsNPC() ? 1200 : 800
+				}
 			}
 			else
 			{
-				damageMin = weapon.GetWeaponSettingInt( damageFarValue )
-				damageMax = weapon.GetWeaponSettingInt( damageNearValue )
+				if ( IsValid( zapInfo.weapon ) )
+				{
+					entity weapon = expect entity( zapInfo.weapon )
+					damageMin = weapon.GetWeaponSettingInt( damageFarValue )
+					damageMax = weapon.GetWeaponSettingInt( damageNearValue )
+				}
+				else
+				{
+					damageMin = 120
+					damageMax = zapInfo.player.IsNPC() ? 140 : 275
+				}
 
 				if ( target.IsNPC() )
 				{
@@ -621,10 +650,11 @@ function ZapTarget( zapInfo, target, beamStartPos, beamEndPos, chainNum = 1 )
 			}
 
 
-			local chargeRatio = GetArcCannonChargeFraction( weapon )
-			if  ( !weapon.GetWeaponSettingBool( eWeaponVar.charge_require_input ) )
+			local chargeRatio = IsValid( zapInfo.weapon ) ? GetArcCannonChargeFraction( expect entity( zapInfo.weapon ) ) : 1.0
+			if ( IsValid( zapInfo.weapon ) && !zapInfo.weapon.GetWeaponSettingBool( eWeaponVar.charge_require_input ) )
 			{
 				// use distance for damage if the weapon auto-fires
+				entity weapon = expect entity( zapInfo.weapon )
 				float nearDist = weapon.GetWeaponSettingFloat( damageNearDistance )
 				float farDist = weapon.GetWeaponSettingFloat( damageFarDistance )
 
@@ -637,7 +667,7 @@ function ZapTarget( zapInfo, target, beamStartPos, beamEndPos, chainNum = 1 )
 				damageAmount = GraphCapped( zapInfo.chargeFrac, 0, chargeRatio, damageMin, damageMax )
 			}
 			local damageFalloff = ARC_CANNON_DAMAGE_FALLOFF_SCALER
-			if ( weapon.HasMod( "splitter" ) )
+			if ( IsValid( zapInfo.weapon ) && zapInfo.weapon.HasMod( "splitter" ) )
 				damageFalloff = SPLITTER_DAMAGE_FALLOFF_SCALER
 			damageAmount *= pow( damageFalloff, chainNum - 1 )
 
@@ -678,12 +708,14 @@ function ZapTarget( zapInfo, target, beamStartPos, beamEndPos, chainNum = 1 )
 				asset effect
 				string tag
 				target.TakeDamage( damageAmount, zapInfo.player, zapInfo.player, { origin = beamEndPos, force = Vector(0,0,0), scriptType = deathPackage, weapon = zapInfo.weapon, damageSourceId = dmgSourceID,criticalHitScale = critScale } )
+				if ( !IsValid( target ) )
+					return
 				//vector dir = Normalize( beamEndPos - beamStartPos )
 				//vector velocity = dir * 600
 				//PushPlayerAway( target, velocity )
 				//PushPlayerAway( expect entity( zapInfo.player ), -velocity )
 
-				if ( IsValid( weapon ) && hasFastPacitor )
+				if ( IsValid( zapInfo.weapon ) && hasFastPacitor )
 				{
 					if ( IsAlive( target ) && IsAlive( expect entity( zapInfo.player ) ) && target.IsTitan() )
 					{
@@ -923,7 +955,7 @@ array<entity> function GetArcCannonTargets( vector origin, int team, entity weap
 {
 	array<entity> targets = GetScriptManagedEntArrayWithinCenter( level._arcCannonTargetsArrayID, team, origin, ARC_CANNON_TITAN_RANGE_CHAIN )
 
-	if ( ARC_CANNON_TARGETS_MISSILES && weapon.GetWeaponChargeFraction() == 1.0 )
+	if ( ARC_CANNON_TARGETS_MISSILES && IsValid( weapon ) && weapon.GetWeaponChargeFraction() == 1.0 )
 		targets.extend( GetProjectileArrayEx( "rpg_missile", TEAM_ANY, team, origin, ARC_CANNON_TITAN_RANGE_CHAIN ) )
 
 	return targets

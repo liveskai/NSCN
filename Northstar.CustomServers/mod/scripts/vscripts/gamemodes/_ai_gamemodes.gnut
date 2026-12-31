@@ -57,7 +57,7 @@ void function AiGameModes_SpawnDropShip( vector pos, vector rot, int team, int c
 		guy.EnableNPCFlag( NPC_ALLOW_PATROL | NPC_ALLOW_INVESTIGATE | NPC_ALLOW_HAND_SIGNALS | NPC_ALLOW_FLEE )
 	}
 	
-	if ( squadHandler != null )
+	if ( squadHandler != null && guys.len() > 0 )
 		thread squadHandler( guys )
 }
 
@@ -89,7 +89,7 @@ void function AiGameModes_SpawnDropPod( vector pos, vector rot, int team, string
 	ActivateFireteamDropPod( pod, guys )
 
 	// start searching for enemies
-	if ( squadHandler != null )
+	if ( squadHandler != null && guys.len() > 0 )
 		thread squadHandler( guys )
 }
 

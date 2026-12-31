@@ -5,6 +5,8 @@ globalize_all_functions
 struct
 {
 	table<string,table<string,int> > mapModeScoreLimits
+	table<int, bool> highTitanAvailable
+	table<int, bool> highRespawnAvailable
 } file
 
 int function GetRoundScoreLimit_FromPlaylist()
@@ -112,22 +114,88 @@ bool function HasRoundScoreLimitBeenReached() //Different from RoundScoreLimit_C
 }
 
 
+#if SERVER
+void function ShMpUtility_SetHighTitanAvailable( entity player, bool available )
+{
+	int entIdx = player.GetEntIndex()
+	if ( available )
+		file.highTitanAvailable[ entIdx ] <- true
+	else if ( entIdx in file.highTitanAvailable )
+		delete file.highTitanAvailable[ entIdx ]
+}
+
+void function ShMpUtility_SetHighRespawnAvailable( entity player, bool available )
+{
+	int entIdx = player.GetEntIndex()
+	if ( available )
+		file.highRespawnAvailable[ entIdx ] <- true
+	else if ( entIdx in file.highRespawnAvailable )
+		delete file.highRespawnAvailable[ entIdx ]
+}
+
+void function ClearAllTitanAndRespawnAvailable()
+{
+	file.highTitanAvailable.clear()
+	file.highRespawnAvailable.clear()
+	level.nv.titanAvailableBits = 0
+	level.nv.respawnAvailableBits = 0
+}
+#endif
+
 bool function IsTitanAvailable( entity player )
 {
-	var shiftIndex = player.GetEntIndex() - 1
-	var elimMask = (1 << shiftIndex)
+	int entIdx = player.GetEntIndex()
+	int shiftIndex = entIdx - 1
+	if ( shiftIndex < 0 )
+		return false
 
-	return (level.nv.titanAvailableBits & elimMask) != 0
+	// Bits 0..31 map entindex 1..32 into the signed 32-bit ServerVar bitmask;
+	// bit 31 (entindex == 32, 1 << 31 == INT32_MIN) is intentionally used for
+	// 32-player servers, so all readers test `(bits & mask) != 0` (never `> 0`).
+	if ( shiftIndex < 32 )
+	{
+		int elimMask = (1 << shiftIndex)
+		return (level.nv.titanAvailableBits & elimMask) != 0
+	}
+
+	// Do not register extra high-bit ServerVars: engine.dll caps live servers at 32 clients
+	// and adding ServerVars would break wire compatibility between older and newer clients.
+	#if SERVER
+		return ( entIdx in file.highTitanAvailable ) && file.highTitanAvailable[ entIdx ]
+	#elseif CLIENT
+		if ( player == GetLocalClientPlayer() )
+			return PlayerEarnMeter_GetOwnedFrac( player ) >= 1.0 && !player.IsTitan() && !IsValid( player.GetPetTitan() )
+		return false
+	#else
+		return false
+	#endif
 }
 
 
 
 bool function IsRespawnAvailable( entity player )
 {
-	var shiftIndex = player.GetEntIndex() - 1
-	var elimMask = (1 << shiftIndex)
+	int entIdx = player.GetEntIndex()
+	int shiftIndex = entIdx - 1
+	if ( shiftIndex < 0 )
+		return false
 
-	return (level.nv.respawnAvailableBits & elimMask) != 0
+	// Bits 0..31 map entindex 1..32 into the signed 32-bit ServerVar bitmask;
+	// bit 31 (entindex == 32, 1 << 31 == INT32_MIN) is intentionally used for
+	// 32-player servers, so all readers test `(bits & mask) != 0` (never `> 0`).
+	if ( shiftIndex < 32 )
+	{
+		int elimMask = (1 << shiftIndex)
+		return (level.nv.respawnAvailableBits & elimMask) != 0
+	}
+
+	// High-bit ServerVars are intentionally omitted to preserve ServerVar wire
+	// compatibility (engine.dll caps live servers at 32 clients).
+	#if SERVER
+		return ( entIdx in file.highRespawnAvailable ) && file.highRespawnAvailable[ entIdx ]
+	#else
+		return false
+	#endif
 }
 
 bool function IsPrivateMatchSpectator( entity player )
